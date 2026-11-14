@@ -47,7 +47,7 @@ class N8nApprovalWorkflowTests(unittest.TestCase):
         self.assertIn("SEFAZ NF-e", self.workflow["name"])
         self.assertEqual(self.node_by_id("node-baixar-pdf")["name"], "Baixar Arquivo")
         self.assertTrue(
-            self.reachable("Filtrar Novos pelo Cat├ílogo", "Baixar Arquivo")
+            self.reachable("Filtrar Novos pelo Catálogo", "Baixar Arquivo")
         )
         self.assertEqual(
             self.successors("Baixar Arquivo"), ["Preparar Arquivo da Fila"]
@@ -80,15 +80,15 @@ class N8nApprovalWorkflowTests(unittest.TestCase):
         )
 
     def test_rejected_catalog_items_cannot_reach_the_queue_add_node(self):
-        catalog_filter = self.node("Filtrar Novos pelo Cat├ílogo")
+        catalog_filter = self.node("Filtrar Novos pelo Catálogo")
         self.assertEqual(
             catalog_filter["parameters"]["url"],
             "http://notebooklm_receiver:8555/api/catalog/filter-new",
         )
         self.assertEqual(catalog_filter["parameters"]["method"], "POST")
         self.assertEqual(
-            self.successors("Filtrar Novos pelo Cat├ílogo"),
-            ["Preparar Documentos Aprovados"],
+            self.successors("Filtrar Novos pelo Catálogo"),
+            ["Tem Novos Documentos?"],
         )
         self.assertFalse(
             self.reachable("Preparar Documentos Aprovados", "Enviar Email SMTP")
@@ -96,12 +96,24 @@ class N8nApprovalWorkflowTests(unittest.TestCase):
         self.assertTrue(
             self.reachable("Preparar Documentos Aprovados", "Adicionar Documentos a Fila")
         )
+        self.assertTrue(
+            self.reachable("Tem Novos Documentos?", "Notificar Triagem Sem Novidades")
+        )
+        self.assertFalse(
+            self.reachable("Notificar Triagem Sem Novidades", "Adicionar Documentos a Fila")
+        )
 
     def test_prepared_pdf_preserves_named_binary_field_for_shared_file_write(self):
         prepare_file = self.node("Preparar Arquivo da Fila")
         code = prepare_file["parameters"]["jsCode"]
-        self.assertIn("const binary=$binary?.anexo_arquivo", code)
-        self.assertIn("binary:{anexo_arquivo:binary}", code)
+        self.assertTrue(
+            "const binary=$binary?.anexo_arquivo" in code
+            or "const binary = $binary?.anexo_arquivo" in code
+        )
+        self.assertTrue(
+            "binary:{anexo_arquivo:binary}" in code
+            or "anexo_arquivo: binary" in code
+        )
         self.assertEqual(
             self.node("Salvar PDF Compartilhado")["parameters"]["dataPropertyName"],
             "anexo_arquivo",
@@ -298,14 +310,8 @@ class N8nApprovalWorkflowTests(unittest.TestCase):
                 )
 
     def test_no_direct_telegram_sender_or_public_telegram_webhook_is_active(self):
-        telegram = self.node_by_id("node-notificar-telegram")
-        self.assertTrue(telegram.get("disabled"))
-        self.assertFalse(
-            self.reachable("Webhook do Changedetection", telegram["name"])
-        )
-        self.assertFalse(
-            self.reachable("Webhook do Fluxo B", telegram["name"])
-        )
+        self.assertNotIn("node-notificar-telegram", self.nodes_by_id)
+        self.assertNotIn("Notificar Telegram", self.nodes)
         for node in self.workflow["nodes"]:
             if node["type"] == "n8n-nodes-base.webhook":
                 path = node.get("parameters", {}).get("path", "").lower()
@@ -319,6 +325,22 @@ class N8nApprovalWorkflowTests(unittest.TestCase):
             for output in connection.get("main", []):
                 for edge in output:
                     self.assertIn(edge["node"], names)
+
+        # Zero nós órfãos: exceto os dois webhooks de gatilho
+        targets = {
+            edge["node"]
+            for conn in self.connections.values()
+            for edge_list in conn.get("main", [])
+            for edge in edge_list
+        }
+        triggers = {"Webhook do Changedetection", "Webhook do Fluxo B"}
+        orphans = names - targets - triggers
+        self.assertEqual(orphans, set(), f"Orphan nodes detected: {orphans}")
+
+        # Nós do ciclo de cookies e superados integrados
+        self.assertIn("Limite de Espera Atingido?", names)
+        self.assertIn("Existem Superados a Renomear?", names)
+        self.assertTrue(self.reachable("Concluir Lote Aprovado", "Renomear Superados NotebookLM"))
 
         self.assertNotIn("Validar Token Hermes", names)
         self.assertNotIn("$env", json.dumps(self.workflow))

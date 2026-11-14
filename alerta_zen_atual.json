@@ -1,6 +1,6 @@
 [
   {
-    "updatedAt": "2026-11-03T21:50:38.026Z",
+    "updatedAt": "2026-11-14T17:47:50.416Z",
     "createdAt": "2026-10-27T21:46:17.145Z",
     "id": "2SvZmrqtG96GMlFS",
     "name": "SEFAZ NF-e – Monitoramento e Aprovação Manual",
@@ -27,7 +27,7 @@
       {
         "parameters": {
           "fromEmail": "notificacoes-fiscais@exemplo.com.br",
-          "toEmail": "equipe-fiscal@exemplo.com.br,consultores@exemplo.com.br",
+          "toEmail": "operador@exemplo.com.br,consultor1@exemplo.com.br,consultor2@exemplo.com.br,consultor3@exemplo.com.br,consultor4@exemplo.com.br,consultor5@exemplo.com.br,consultor6@exemplo.com.br,consultor7@exemplo.com.br,consultor8@exemplo.com.br,consultor9@exemplo.com.br,consultor10@exemplo.com.br,consultor11@exemplo.com.br,consultor12@exemplo.com.br",
           "subject": "=🔔 Atualização Fiscal ({{ $json.totalDocs }} arquivo(s))",
           "html": "={{ $json.emailHtml }}",
           "options": {
@@ -54,7 +54,7 @@
       },
       {
         "parameters": {
-          "url": "={{ JSON.parse($('Webhook do Changedetection').first().json.body.message).url }}",
+          "url": "={{ (() => { const m = $('Webhook do Changedetection').first().json.body.message; return (typeof m === 'string' ? JSON.parse(m) : m).url; })() }}",
           "sendHeaders": true,
           "headerParameters": {
             "parameters": [
@@ -73,7 +73,8 @@
               "response": {
                 "responseFormat": "text"
               }
-            }
+            },
+            "timeout": 30000
           }
         },
         "id": "node-obter-pagina",
@@ -83,7 +84,10 @@
         "position": [
           256,
           0
-        ]
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 3000
       },
       {
         "parameters": {
@@ -107,7 +111,8 @@
                 "responseFormat": "file",
                 "outputPropertyName": "anexo_arquivo"
               }
-            }
+            },
+            "timeout": 30000
           }
         },
         "id": "node-baixar-pdf",
@@ -117,7 +122,10 @@
         "position": [
           768,
           0
-        ]
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 3000
       },
       {
         "parameters": {
@@ -132,7 +140,8 @@
             "mode": "id",
             "value": "1GBUnMNiqua-jWjJ08CK8KcZjS-WoKYTB"
           },
-          "options": {}
+          "options": {},
+          "name": "={{ ($('Preparar Documentos para Google Drive').item.json.title || 'Documento_SEFAZ').replace(/[\\\\/:*?\"<>|]+/g, ' ').trim() + '.pdf' }}"
         },
         "id": "node-google-drive-upload",
         "name": "Upload Google Drive",
@@ -199,31 +208,10 @@
       },
       {
         "parameters": {
-          "chatId": "123456789",
-          "text": "=≡ƒöö <b>ATUALIZA├ç├âO FISCAL CONSOLIDADA</b>\nΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöü\n≡ƒôî <b>Portal:</b> {{ $('Preparar Documentos Aprovados').first().json.portalTitle }}\n\n≡ƒôä <b>Documentos Baixados:</b> {{ $('Preparar Documentos Aprovados').all().length }} arquivo(s)\n≡ƒôü <b>Google Drive:</b> Arquivado(s) na pasta da Receita\n≡ƒºá <b>NotebookLM:</b> Sincronizado com o caderno\nΓ£ë∩╕Å <b>E-mail:</b> E-mail ├║nico consolidado com todos os anexos enviado ├á equipe fiscal\nΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöüΓöü\n≡ƒæë <a href=\"{{ $('Preparar Documentos Aprovados').first().json.portalUrl }}\"><b>Acessar Portal da SEFAZ</b></a>",
-          "additionalFields": {
-            "appendAttribution": false,
-            "disable_web_page_preview": true,
-            "parse_mode": "HTML"
-          }
-        },
-        "id": "node-notificar-telegram",
-        "name": "Notificar Telegram",
-        "type": "n8n-nodes-base.telegram",
-        "typeVersion": 1.2,
-        "position": [
-          2560,
-          128
-        ],
-        "webhookId": "c9cf6583-4e8d-4bf1-b7cc-d7119054d0bd",
-        "disabled": true
-      },
-      {
-        "parameters": {
           "jsCode": "const html = $json.data;\nconst webhookBody = $('Webhook do Changedetection').first().json.body;\nconst message = typeof webhookBody.message === 'string' ? JSON.parse(webhookBody.message) : webhookBody.message;\nconst diffText = message.diff || '';\n\n// Parse de todos os itens do HTML\nconst items = [];\nconst regex = /<p><a[^>]*href=[\"']([^\"']*)[\"'][^>]*>(.*?)<\\/a>(?:<br\\s*\\/?>\\s*([\\s\\S]*?))?<\\/p>/gi;\n\nlet match;\nwhile ((match = regex.exec(html)) !== null) {\n  const href = match[1];\n  const titleHtml = match[2];\n  const descHtml = match[3] || '';\n  \n  if (href.includes('exibirArquivo')) {\n    const title = titleHtml.replace(/<[^>]+>/g, '').trim();\n    const desc = descHtml.replace(/<[^>]+>/g, '').trim();\n    items.push({\n      href: href.startsWith('http') ? href : `https://www.nfe.fazenda.gov.br/portal/${href.replace(/^portal\\//, '')}`,\n      relativeHref: href,\n      title: title,\n      desc: desc\n    });\n  }\n}\n\n// Extrair t├¡tulos removidos do diff\nconst lines = diffText.split('\\n').map(l => l.trim()).filter(l => l.length > 0);\nconst removedTitles = [];\nfor (const line of lines) {\n  if (line.startsWith('(removed)')) {\n    const clean = line.replace(/^\\(removed\\)\\s*/, '').trim();\n    if (clean.includes('Nota T├⌐cnica') || clean.includes('NT') || clean.includes('Tabela') || clean.includes('IT') || clean.includes('Informe') || clean.includes('Schema') || clean.includes('Pacote') || clean.includes('Esquema')) {\n      removedTitles.push(clean);\n    }\n  }\n}\n\nreturn [{\n  json: {\n    items: items,\n    totalExtracted: items.length,\n    portalTitle: message.title || 'Nota Fiscal Eletr├┤nica',\n    portalUrl: message.url || 'https://www.nfe.fazenda.gov.br',\n    diff: diffText,\n    removedList: removedTitles\n  }\n}];\n"
         },
         "id": "node-identificar-documentos",
-        "name": "Extrair Itens da P├ígina",
+        "name": "Extrair Itens da Página",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
@@ -233,84 +221,11 @@
       },
       {
         "parameters": {
-          "jsCode": "// Agrupa todos os bin├írios de todos os itens em um ├║nico item para o n├│ de E-mail\nconst allItems = $input.all();\n\nconst binaryData = {};\nconst docList = [];\n\nfor (let i = 0; i < allItems.length; i++) {\n  const item = allItems[i];\n  const bin = item.binary || {};\n  \n  // Pegar qualquer bin├írio dispon├¡vel no item\n  for (const binKey of Object.keys(bin)) {\n    const file = bin[binKey];\n    const newKey = `anexo_${i}`;\n    binaryData[newKey] = file;\n    docList.push({\n      name: file.fileName || item.json.title || `Documento_${i+1}`,\n      size: file.fileSize || ''\n    });\n  }\n}\n\n// Pegar dados do primeiro item para o contexto\nconst firstJson = allItems[0]?.json || {};\n\nreturn [{\n  json: {\n    ...firstJson,\n    docsDownloaded: docList,\n    totalDocs: docList.length,\n    attachmentKeys: Object.keys(binaryData).join(',')\n  },\n  binary: binaryData\n}];\n"
-        },
-        "id": "node-agrupar-anexos",
-        "name": "Agrupar Anexos para E-mail",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [
-          1024,
-          -128
-        ]
-      },
-      {
-        "parameters": {
-          "method": "POST",
-          "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id }}/copy",
-          "authentication": "predefinedCredentialType",
-          "nodeCredentialType": "googleDriveOAuth2Api",
-          "sendBody": true,
-          "specifyBody": "json",
-          "jsonBody": "={\n  \"name\": \"{{ ($json.name || 'Tabela Sefaz').replace(/\\.xlsx?$/i, '') }}\",\n  \"mimeType\": \"application/vnd.google-apps.spreadsheet\",\n  \"parents\": [\"1GBUnMNiqua-jWjJ08CK8KcZjS-WoKYTB\"]\n}",
-          "options": {}
-        },
-        "id": "node-converter-google-sheets",
-        "name": "Converter para Google Sheets",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.1,
-        "position": [
-          1536,
-          -128
-        ],
-        "credentials": {
-          "googleDriveOAuth2Api": {
-            "id": "tlHY3yFwTT7HeaIp",
-            "name": "Google Drive account"
-          }
-        }
-      },
-      {
-        "parameters": {
-          "operation": "move",
-          "fileId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "={{ $('Upload Google Drive').item.json.id }}"
-          },
-          "driveId": {
-            "__rl": true,
-            "mode": "list",
-            "value": "My Drive"
-          },
-          "folderId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "1mTPWh7uFp6zMf9tntUDQ59XxkWdMvSJp"
-          }
-        },
-        "id": "node-mover-xls-arquivos",
-        "name": "Mover XLS para Arquivos",
-        "type": "n8n-nodes-base.googleDrive",
-        "typeVersion": 3,
-        "position": [
-          1792,
-          32
-        ],
-        "credentials": {
-          "googleDriveOAuth2Api": {
-            "id": "tlHY3yFwTT7HeaIp",
-            "name": "Google Drive account"
-          }
-        }
-      },
-      {
-        "parameters": {
           "method": "POST",
           "url": "http://notebooklm_receiver:8555/api/rename-superseded",
           "sendBody": true,
           "specifyBody": "json",
-          "jsonBody": "={\n  \"removed\": {{ JSON.stringify($('Preparar Documentos Aprovados').first().json.removedList || []) }},\n  \"prefix\": \"[Z -Duplicadas Red] \"\n}",
+          "jsonBody": "={\n  \"removed\": {{ JSON.stringify($json.removed || []) }},\n  \"prefix\": \"[Z -Duplicadas Red] \"\n}",
           "options": {
             "timeout": 60000
           }
@@ -320,29 +235,8 @@
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.1,
         "position": [
-          2304,
-          128
-        ],
-        "continueOnFail": true
-      },
-      {
-        "parameters": {
-          "method": "POST",
-          "url": "http://notebooklm_receiver:8555/api/sync-zip-schemas",
-          "sendBody": true,
-          "specifyBody": "json",
-          "jsonBody": "={\n  \"url\": \"{{ $('Preparar Documentos Aprovados').item.json.href }}\",\n  \"name\": \"{{ $json.name || $('Baixar Arquivo').item.binary.anexo_arquivo.fileName || 'Pacote_Schemas.zip' }}\"\n}",
-          "options": {
-            "timeout": 120000
-          }
-        },
-        "id": "node-processar-schemas-zip",
-        "name": "Processar Schemas ZIP",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.1,
-        "position": [
-          1536,
-          224
+          7200,
+          700
         ],
         "continueOnFail": true
       },
@@ -358,7 +252,7 @@
           }
         },
         "id": "node-filtrar-catalogo",
-        "name": "Filtrar Novos pelo Cat├ílogo",
+        "name": "Filtrar Novos pelo Catálogo",
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.1,
         "position": [
@@ -368,7 +262,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const filterResult = $input.first().json;\nconst context = $('Extrair Itens da P├ígina').first().json;\n\nif (!filterResult.items || filterResult.items.length === 0) {\n  // Zero documentos novos: encerra silenciosamente sem downloads ou envios\n  return [];\n}\n\nif (filterResult.circuit_breaker) {\n  // Trava de P├ónico (mais de 10 docs): retorna item especial para alerta\n  return [{\n    json: {\n      alertOnly: true,\n      circuitBreaker: true,\n      count: filterResult.count,\n      portalTitle: context.portalTitle,\n      portalUrl: context.portalUrl,\n      removedList: context.removedList\n    }\n  }];\n}\n\n// Retorna cada documento aprovado para a esteira normal\nreturn filterResult.items.map((doc, idx) => ({\n  json: {\n    ...doc,\n    itemIndex: idx,\n    totalItems: filterResult.items.length,\n    portalTitle: context.portalTitle,\n    portalUrl: context.portalUrl,\n    diff: context.diff,\n    removedList: context.removedList\n  }\n}));\n"
+          "jsCode": "const filterResult = $input.first().json;\nconst context = $('Extrair Itens da Página').first().json;\n\nif (!filterResult.items || filterResult.items.length === 0) {\n  // Zero documentos novos: encerra silenciosamente sem downloads ou envios\n  return [];\n}\n\nif (filterResult.circuit_breaker) {\n  // Trava de P├ónico (mais de 10 docs): retorna item especial para alerta\n  return [{\n    json: {\n      alertOnly: true,\n      circuitBreaker: true,\n      count: filterResult.count,\n      portalTitle: context.portalTitle,\n      portalUrl: context.portalUrl,\n      removedList: context.removedList\n    }\n  }];\n}\n\n// Retorna cada documento aprovado para a esteira normal\nreturn filterResult.items.map((doc, idx) => ({\n  json: {\n    ...doc,\n    itemIndex: idx,\n    totalItems: filterResult.items.length,\n    portalTitle: context.portalTitle,\n    portalUrl: context.portalUrl,\n    diff: context.diff,\n    removedList: context.removedList\n  }\n}));\n"
         },
         "id": "node-preparar-documentos",
         "name": "Preparar Documentos Aprovados",
@@ -381,95 +275,8 @@
       },
       {
         "parameters": {
-          "method": "POST",
-          "url": "http://notebooklm_receiver:8555/api/catalog/register",
-          "sendBody": true,
-          "specifyBody": "json",
-          "jsonBody": "={\n  \"titles\": {{ JSON.stringify($('Preparar Documentos Aprovados').all().map(i => i.json.title)) }}\n}",
-          "options": {
-            "timeout": 30000
-          }
-        },
-        "id": "node-registrar-catalogo",
-        "name": "Registrar no Cat├ílogo Local",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.1,
-        "position": [
-          2560,
-          -80
-        ],
-        "continueOnFail": true
-      },
-      {
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": false,
-              "leftValue": "",
-              "typeValidation": "strict",
-              "version": 1
-            },
-            "conditions": [
-              {
-                "id": "cond-is-sheet",
-                "leftValue": "={{ $json.name || $('Baixar Arquivo').item.binary.anexo_arquivo.fileName || '' }}",
-                "rightValue": "xls",
-                "operator": {
-                  "type": "string",
-                  "operation": "contains"
-                }
-              }
-            ],
-            "combinator": "and"
-          },
-          "options": {}
-        },
-        "id": "node-if-planilha",
-        "name": "E Planilha?",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2,
-        "position": [
-          1280,
-          128
-        ]
-      },
-      {
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": false,
-              "leftValue": "",
-              "typeValidation": "strict",
-              "version": 1
-            },
-            "conditions": [
-              {
-                "id": "cond-is-zip",
-                "leftValue": "={{ $json.name || $('Baixar Arquivo').item.binary.anexo_arquivo.fileName || '' }}",
-                "rightValue": "zip",
-                "operator": {
-                  "type": "string",
-                  "operation": "contains"
-                }
-              }
-            ],
-            "combinator": "and"
-          },
-          "options": {}
-        },
-        "id": "node-if-zip",
-        "name": "E Arquivo ZIP?",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2,
-        "position": [
-          1536,
-          32
-        ]
-      },
-      {
-        "parameters": {
           "mode": "runOnceForEachItem",
-          "jsCode": "const doc=$json;const binary=$binary?.anexo_arquivo;if(!binary)throw new Error('Downloaded PDF binary anexo_arquivo is missing');const fileName=binary.fileName||'';if(!/\\.pdf$/i.test(fileName))throw new Error(`Only PDF files can enter the approval queue: ${fileName||'unknown file'}`);const title=String(doc.title||fileName).trim();const text=`${doc.date||''} ${doc.desc||''} ${title}`;let isoDate=null;const iso=text.match(/\\b(20\\d{2})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b/);const numeric=text.match(/\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{4})\\b/);const months=text.match(/\\b(\\d{1,2})[\\s/_-](jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*[\\s/_-](\\d{4})\\b/i);if(iso)isoDate=`${iso[1]}-${iso[2].padStart(2,'0')}-${iso[3].padStart(2,'0')}`;else if(numeric)isoDate=`${numeric[3]}-${numeric[2].padStart(2,'0')}-${numeric[1].padStart(2,'0')}`;else if(months){const month={jan:'01',fev:'02',mar:'03',abr:'04',mai:'05',jun:'06',jul:'07',ago:'08',set:'09',out:'10',nov:'11',dez:'12'}[months[2].toLowerCase().slice(0,3)];isoDate=`${months[3]}-${month}-${months[1].padStart(2,'0')}`;}const parsed=isoDate&&new Date(`${isoDate}T00:00:00Z`);if(!parsed||Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==isoDate)throw new Error(`Could not determine a valid ISO publication date for ${title}`);const identity=title.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\.pdf$/i,'').replace(/[^a-z0-9]+/g,'');if(!identity)throw new Error(`Could not derive a stable document identity for ${title}`);const documentId=`${identity}-${isoDate}`;return {json:{title,date:isoDate,url:String(doc.href||''),document_id:documentId,file_path:`/home/ubuntu/nfe-pdf-cache/${documentId}.pdf`},binary:{anexo_arquivo:binary}};"
+          "jsCode": "const doc = $json;\nconst binary = $binary?.anexo_arquivo;\nif (!binary) throw new Error('Downloaded binary anexo_arquivo is missing');\nconst fileName = binary.fileName || '';\nconst extMatch = fileName.match(/\\.(pdf)$/i);\nif (!extMatch) {\n  throw new Error(`Unsupported file extension for file: ${fileName}. Only .pdf is allowed.`);\n}\nconst fileExt = extMatch[1].toLowerCase();\nconst title = String(doc.title || fileName).trim();\nconst text = `${doc.date || ''} ${doc.desc || ''} ${title}`;\nlet isoDate = null;\nconst iso = text.match(/\\b(20\\d{2})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b/);\nconst numeric = text.match(/\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{2,4})\\b/);\nconst months = text.match(/\\b(\\d{1,2})[\\s/_-](jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*[\\s/_-](\\d{4})\\b/i);\n\nif (iso) {\n  isoDate = `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;\n} else if (numeric) {\n  const year = numeric[3].length === 2 ? `20${numeric[3]}` : numeric[3];\n  isoDate = `${year}-${numeric[2].padStart(2, '0')}-${numeric[1].padStart(2, '0')}`;\n} else if (months) {\n  const month = { jan: '01', fev: '02', mar: '03', abr: '04', mai: '05', jun: '06', jul: '07', ago: '08', set: '09', out: '10', nov: '11', dez: '12' }[months[2].toLowerCase().slice(0, 3)];\n  isoDate = `${months[3]}-${month}-${months[1].padStart(2, '0')}`;\n}\n\nconst parsed = isoDate && new Date(`${isoDate}T00:00:00Z`);\nif (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== isoDate) {\n  throw new Error(`Could not determine a valid ISO publication date for ${title}`);\n}\n\nconst identity = title.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/\\.pdf$/i, '').replace(/[^a-z0-9]+/g, '');\nif (!identity) throw new Error(`Could not derive a stable document identity for ${title}`);\nconst documentId = `${identity}-${isoDate}`;\n\nreturn {\n  json: {\n    title,\n    date: isoDate,\n    url: String(doc.href || ''),\n    document_id: documentId,\n    file_path: `/home/ubuntu/nfe-pdf-cache/${documentId}.${fileExt}`\n  },\n  binary: {\n    anexo_arquivo: binary\n  }\n};"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -498,7 +305,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const items=$input.all().map(i=>({title:i.json.title,date:i.json.date,url:i.json.url,file_path:i.json.file_path,document_id:i.json.document_id}));if(!items.length)throw new Error('No eligible PDF documents were downloaded');return [{json:{items}}];"
+          "jsCode": "const items=$input.all().map(i=>({title:i.json.title,date:i.json.date,url:i.json.url,file_path:i.json.file_path,document_id:i.json.document_id}));if(!items.length)throw new Error('No eligible documents were downloaded');return [{json:{items}}];"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -921,7 +728,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const files=$input.all();\nif(!files.length)throw new Error('Approved batch contains no PDF files');\nconst meta=$('Preparar Documentos para E-mail').all().map(i=>i.json);\nif(meta.length!==files.length)throw new Error('Approved batch metadata does not match PDF files');\nconst esc=v=>String(v??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst binary={},documents=[];\nfor(let n=0;n<files.length;n++){\n  const source=files[n].binary?.anexo_arquivo;\n  if(!source)throw new Error('PDF binary missing for '+meta[n].title);\n  binary['anexo_'+n]=source;\n  documents.push({title:meta[n].title,date:meta[n].date,url:meta[n].url,file_path:meta[n].file_path,document_id:meta[n].document_id});\n}\nconst fmt=d=>{const m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(d||'');return m?m[3]+'/'+m[2]+'/'+m[1]:esc(d);};\nconst rows=documents.map(i=>'<li style=\"margin:0 0 8px 0;\"><b>[NOVO]</b> '+esc(i.title)+'</li>').join('');\nconst total=documents.length;\nconst head=total>1?total+' Atualizações Detectadas':'Atualização Detectada';\nconst html='<div style=\"font-family:\\'Segoe UI\\',Arial,sans-serif;max-width:680px;color:#2c3e50;line-height:1.6;\">'\n+'<div style=\"border-bottom:2px solid #00a88f;padding-bottom:10px;margin-bottom:16px;\">'\n+'<span style=\"background-color:#e6f7f5;color:#00806c;font-size:11px;font-weight:700;padding:4px 8px;border-radius:4px;text-transform:uppercase;letter-spacing:0.5px;\">Monitoramento Automático • '+head+'</span>'\n+'<h2 style=\"margin:8px 0 0 0;font-size:18px;color:#0b3c5d;\">Portal da Nota Fiscal Eletrônica</h2></div>'\n+'<p style=\"font-size:14px;margin:0 0 12px 0;\">Foi detectada uma nova publicação oficial no portal monitorado. Foram anexados a este e-mail <b>'+total+' arquivo(s)</b> correspondente(s) às atualizações:</p>'\n+'<div style=\"background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #00a88f;border-radius:6px;padding:16px;margin-bottom:20px;font-size:14px;color:#1e293b;\"><ul style=\"margin:0;padding-left:20px;list-style:none;\">'+rows+'</ul></div>'\n+'<div style=\"margin-bottom:28px;\"><a href=\"https://www.nfe.fazenda.gov.br/portal/principal.aspx\" target=\"_blank\" style=\"background-color:#0b3c5d;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:5px;font-size:13px;font-weight:600;display:inline-block;\">Acessar Página Oficial &rarr;</a></div>'\n+'<p>Atenciosamente,</p>'+\"<table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" width=\\\"600\\\" style=\\\"width: 600px; max-width: 600px; background-color: #ffffff; border-collapse: collapse;\\\"><tr><td style=\\\"padding: 15px 0 10px 0;\\\"><table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" width=\\\"100%\\\" style=\\\"border-collapse: collapse;\\\"><tr><td valign=\\\"middle\\\" width=\\\"140\\\" style=\\\"width: 140px; padding-right: 5px;\\\"><a href=\\\"https://exemplo.com.br\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/logo_mpl.png\\\"alt=\\\"MPL\\\"width=\\\"135\\\" height=\\\"30\\\"style=\\\"display: block; border: 0; outline: none; width: 135px; height: 30px;\\\" /></a></td><td valign=\\\"middle\\\" width=\\\"20\\\" style=\\\"width: 20px; text-align: center;\\\"><table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" height=\\\"55\\\" style=\\\"margin: 0 auto;\\\"><tr><td width=\\\"1\\\" style=\\\"width: 1px; background-color: #00376b; font-size: 1px; line-height: 1px;\\\">&nbsp;</td></tr></table></td><td valign=\\\"middle\\\" style=\\\"text-align: left; padding-left: 5px;\\\"><div style=\\\"font-family: 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 20px; font-weight: bold; color: #00376b; line-height: 1.2; margin: 0;\\\">Equipe Fiscal / Consultoria</div><div style=\\\"font-family: 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; color: #00376b; line-height: 1.4; margin: 3px 0 0 0;\\\">Consultor Financeiro Sênior</div></td><td valign=\\\"top\\\" align=\\\"right\\\" style=\\\"text-align: right; white-space: nowrap;\\\"><a href=\\\"https://www.linkedin.com/company/mpl-corporate-software/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/icon_linkedin.png\\\"alt=\\\"LinkedIn\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://www.instagram.com/mpl_corporate_software/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/icon_instagram.png\\\"alt=\\\"Instagram\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://www.youtube.com/channel/UCVsLH6x9u-CF8R2yxLmvBZA/featured\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/icon_youtube.png\\\"alt=\\\"YouTube\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://exemplo.com.br/blog/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/icon_blog.png\\\"alt=\\\"Blog\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a></td></tr></table></td></tr><tr><td style=\\\"padding: 8px 0 5px 0;\\\"><img src=\\\"https://exemplo.com.br/wp-content/uploads/2026/06/slogan.png\\\"alt=\\\"Inove com inteligência. Opere com segurança.\\\"width=\\\"565\\\" height=\\\"29\\\"style=\\\"display: block; border: 0; outline: none; width: 565px; height: 29px;\\\" /></td></tr></table>\"+'</div>';\nreturn [{json:{batch_id:files[0].json.batch_id||meta[0].batch_id,documents,totalDocs:total,attachmentKeys:Object.keys(binary).join(','),emailHtml:html},binary}];"
+          "jsCode": "const files=$input.all();\nif(!files.length)throw new Error('Approved batch contains no PDF files');\nconst meta=$('Preparar Documentos para E-mail').all().map(i=>i.json);\nif(meta.length!==files.length)throw new Error('Approved batch metadata does not match PDF files');\nconst esc=v=>String(v??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst binary={},documents=[];\nfor(let n=0;n<files.length;n++){\n  const source=files[n].binary?.anexo_arquivo;\n  if(!source)throw new Error('PDF binary missing for '+meta[n].title);\n  binary['anexo_'+n]=source;\n  documents.push({title:meta[n].title,date:meta[n].date,url:meta[n].url,file_path:meta[n].file_path,document_id:meta[n].document_id});\n}\nconst fmt=d=>{const m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(d||'');return m?m[3]+'/'+m[2]+'/'+m[1]:esc(d);};\nconst rows=documents.map(i=>'<li style=\"margin:0 0 8px 0;\"><b>[NOVO]</b> '+esc(i.title)+' <span style=\"color:#64748b;font-size:12px;\">('+fmt(i.date)+')</span></li>').join('');\nconst total=documents.length;\nconst head=total>1?total+' Atualizações Detectadas':'Atualização Detectada';\nconst html='<div style=\"font-family:\\'Segoe UI\\',Arial,sans-serif;max-width:680px;color:#2c3e50;line-height:1.6;\">'\n+'<div style=\"border-bottom:2px solid #00a88f;padding-bottom:10px;margin-bottom:16px;\">'\n+'<span style=\"background-color:#e6f7f5;color:#00806c;font-size:11px;font-weight:700;padding:4px 8px;border-radius:4px;text-transform:uppercase;letter-spacing:0.5px;\">Monitoramento Automático • '+head+'</span>'\n+'<h2 style=\"margin:8px 0 0 0;font-size:18px;color:#0b3c5d;\">Portal da Nota Fiscal Eletrônica</h2></div>'\n+'<p style=\"font-size:14px;margin:0 0 12px 0;\">Foi detectada uma nova publicação oficial no portal monitorado. Foram anexados a este e-mail <b>'+total+' arquivo(s)</b> correspondente(s) às atualizações:</p>'\n+'<div style=\"background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #00a88f;border-radius:6px;padding:16px;margin-bottom:20px;font-size:14px;color:#1e293b;\"><ul style=\"margin:0;padding-left:20px;list-style:none;\">'+rows+'</ul></div>'\n+'<div style=\"margin-bottom:28px;\"><a href=\"https://www.nfe.fazenda.gov.br/portal/principal.aspx\" target=\"_blank\" style=\"background-color:#0b3c5d;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:5px;font-size:13px;font-weight:600;display:inline-block;\">Acessar Página Oficial &rarr;</a></div>'\n+'<p>Atenciosamente,</p>'+\"<table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" width=\\\"600\\\" style=\\\"width: 600px; max-width: 600px; background-color: #ffffff; border-collapse: collapse;\\\"><tr><td style=\\\"padding: 15px 0 10px 0;\\\"><table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" width=\\\"100%\\\" style=\\\"border-collapse: collapse;\\\"><tr><td valign=\\\"middle\\\" width=\\\"140\\\" style=\\\"width: 140px; padding-right: 5px;\\\"><a href=\\\"https://mpl.com.br\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/logo_mpl.png\\\"alt=\\\"MPL\\\"width=\\\"135\\\" height=\\\"30\\\"style=\\\"display: block; border: 0; outline: none; width: 135px; height: 30px;\\\" /></a></td><td valign=\\\"middle\\\" width=\\\"20\\\" style=\\\"width: 20px; text-align: center;\\\"><table border=\\\"0\\\" cellpadding=\\\"0\\\" cellspacing=\\\"0\\\" height=\\\"55\\\" style=\\\"margin: 0 auto;\\\"><tr><td width=\\\"1\\\" style=\\\"width: 1px; background-color: #00376b; font-size: 1px; line-height: 1px;\\\">&nbsp;</td></tr></table></td><td valign=\\\"middle\\\" style=\\\"text-align: left; padding-left: 5px;\\\"><div style=\\\"font-family: 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 20px; font-weight: bold; color: #00376b; line-height: 1.2; margin: 0;\\\">Marcelo Seabra</div><div style=\\\"font-family: 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; color: #00376b; line-height: 1.4; margin: 3px 0 0 0;\\\">Consultor Financeiro Sênior</div></td><td valign=\\\"top\\\" align=\\\"right\\\" style=\\\"text-align: right; white-space: nowrap;\\\"><a href=\\\"https://www.linkedin.com/company/mpl-corporate-software/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/icon_linkedin.png\\\"alt=\\\"LinkedIn\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://www.instagram.com/mpl_corporate_software/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/icon_instagram.png\\\"alt=\\\"Instagram\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://www.youtube.com/channel/UCVsLH6x9u-CF8R2yxLmvBZA/featured\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/icon_youtube.png\\\"alt=\\\"YouTube\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a><a href=\\\"https://mpl.com.br/blog/\\\" target=\\\"_blank\\\" style=\\\"text-decoration: none;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/icon_blog.png\\\"alt=\\\"Blog\\\"width=\\\"24\\\" height=\\\"24\\\"style=\\\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\\\" /></a></td></tr></table></td></tr><tr><td style=\\\"padding: 8px 0 5px 0;\\\"><img src=\\\"https://mpl.com.br/wp-content/uploads/2026/06/slogan.png\\\"alt=\\\"Inove com inteligência. Opere com segurança.\\\"width=\\\"565\\\" height=\\\"29\\\"style=\\\"display: block; border: 0; outline: none; width: 565px; height: 29px;\\\" /></td></tr></table>\"+'</div>';\nreturn [{json:{batch_id:files[0].json.batch_id||meta[0].batch_id,documents,totalDocs:total,attachmentKeys:Object.keys(binary).join(','),emailHtml:html},binary}];"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -1458,7 +1265,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const inputs=$input.all();const sourceItems=$('Restaurar IDs do Google Drive').all();if(!inputs.length)throw new Error('NotebookLM returned no synchronization results');const failed=[];const messages=[];for(let index=0;index<inputs.length;index++){const item=inputs[index],raw=item.json||{};const pair=Array.isArray(item.pairedItem)?item.pairedItem[0]?.item:item.pairedItem?.item;const source=sourceItems[Number.isInteger(pair)?pair:index]?.json||{};const body=raw.body&&typeof raw.body==='object'?raw.body:(raw.error?.response?.body||raw.error?.body||raw);const detail=typeof body.error==='string'?body.error:(raw.error?.message||raw.message||JSON.stringify(body.error||body));const isFailure=Boolean(raw.error)||body.status==='error'||Number(raw.statusCode||body.statusCode)>=400;if(isFailure){const title=String(body.title||raw.title||source.document_title||'Documento sem t?tulo').trim();const drive_file_id=body.drive_file_id||raw.drive_file_id||source.drive_file_id;failed.push({title,drive_file_id});messages.push(`${title}: ${String(detail||'NotebookLM returned an error').replace(/\\s+/g,' ').slice(0,400)}`);}}if(!failed.length)return [{json:{success:true,batch_id:$('Validar Lote Aprovado').first().json.batch_id}}];const unique=[];const seen=new Set();for(const item of failed){const key=`${item.title}::${item.drive_file_id||''}`;if(!seen.has(key)){seen.add(key);unique.push(item);}}return [{json:{batch_id:$('Validar Lote Aprovado').first().json.batch_id,action:'record_step',step:'notebooklm',outcome:'uncertain',failure:{items:unique,message:[...new Set(messages)].join(' | ').slice(0,2000)}}}];"
+          "jsCode": "const inputs=$input.all();const sourceItems=$('Restaurar IDs do Google Drive').all();if(!inputs.length)throw new Error('NotebookLM returned no synchronization results');const failed=[];const messages=[];for(let index=0;index<inputs.length;index++){const item=inputs[index],raw=item.json||{};const pair=Array.isArray(item.pairedItem)?item.pairedItem[0]?.item:item.pairedItem?.item;const source=sourceItems[Number.isInteger(pair)?pair:index]?.json||{};const body=raw.body&&typeof raw.body==='object'?raw.body:(raw.error?.response?.body||raw.error?.body||raw);const detail=typeof body.error==='string'?body.error:(raw.error?.message||raw.message||JSON.stringify(body.error||body));const isExplicitSuccess=!raw.error&&(body.status==='ok'||body.ok===true)&&Number(raw.statusCode||body.statusCode||200)<400;const isFailure=!isExplicitSuccess;if(isFailure){const title=String(body.title||raw.title||source.document_title||'Documento sem t?tulo').trim();const drive_file_id=body.drive_file_id||raw.drive_file_id||source.drive_file_id;failed.push({title,drive_file_id});messages.push(`${title}: ${String(detail||'NotebookLM returned an error').replace(/\\s+/g,' ').slice(0,400)}`);}}if(!failed.length)return [{json:{success:true,batch_id:$('Validar Lote Aprovado').first().json.batch_id}}];const unique=[];const seen=new Set();for(const item of failed){const key=`${item.title}::${item.drive_file_id||''}`;if(!seen.has(key)){seen.add(key);unique.push(item);}}return [{json:{batch_id:$('Validar Lote Aprovado').first().json.batch_id,action:'record_step',step:'notebooklm',outcome:'uncertain',failure:{items:unique,message:[...new Set(messages)].join(' | ').slice(0,2000)}}}];"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -1502,6 +1309,691 @@
         ],
         "id": "nfe-notebook-sync-result",
         "name": "NotebookLM sincronizado?"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => { const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\"); const body = $json.body || {}; let msg = {}; try { msg = typeof body.message === \"string\" ? JSON.parse(body.message) : (body.message || {}); } catch (e) { msg = { title: String(body.message || \"N/A\") }; } const url = esc(msg.url || \"URL não informada\"); const title = esc(msg.title || \"Portal SEFAZ\"); const text = \"🔔 <b>SEFAZ Monitor — Disparo ChangeDetection</b>\\n\\n\" +   \"<b>Origem:</b> \" + title + \"\\n\" +   \"<b>URL:</b> \" + url + \"\\n\" +   \"<b>Status:</b> Webhook recebido no n8n. Iniciando raspagem e validação de catálogo...\"; return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-cd-trigger",
+        "name": "Notificar Disparo Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          256,
+          -160
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-new-docs-cond",
+                "leftValue": "={{ Boolean($json.items && $json.items.length > 0) }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-new-docs",
+        "name": "Tem Novos Documentos?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          512,
+          272
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\");\n  const ctx = $('Extrair Itens da Página').first().json;\n  const title = esc(ctx.portalTitle || \"Portal SEFAZ\");\n  const url = esc(ctx.portalUrl || \"URL não informada\");\n  const total = ctx.totalExtracted ?? 0;\n  const text = \"ℹ️ <b>SEFAZ Monitor — Triagem Concluída</b>\\n\\n\" +\n    \"<b>Origem:</b> \" + title + \"\\n\" +\n    \"<b>URL:</b> \" + url + \"\\n\" +\n    \"<b>Itens na página:</b> \" + total + \"\\n\" +\n    \"<b>Novos documentos:</b> 0\\n\" +\n    \"<b>Resultado:</b> Nenhuma novidade detectada (itens já catalogados ou fora da janela).\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-no-new-docs",
+        "name": "Notificar Triagem Sem Novidades",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          688,
+          320
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => { const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\"); let batch = {}; try { batch = $(\"Validar Lote Aprovado\").first().json || {}; } catch(e) {} const batchId = esc(batch.batch_id || \"N/A\"); const count = batch.items ? batch.items.length : \"N/A\"; const errData = $json.error || $json || {}; const errMsg = esc(errData.message || errData.description || JSON.stringify(errData).slice(0, 300)); const text = \"🚨 <b>SEFAZ Pipeline — Falha no Upload Google Drive</b>\\n\\n\" +   \"<b>Lote:</b> <code>\" + batchId + \"</code>\\n\" +   \"<b>Qtd Arquivos:</b> \" + count + \"\\n\" +   \"<b>Status:</b> Erro ao gravar arquivo no Google Drive.\\n\" +   \"<b>Detalhes do Erro:</b> <code>\" + errMsg + \"</code>\\n\\n\" +   \"⚠️ <i>O lote foi marcado como uncertain e o fluxo interrompido preventivamente.</i>\"; return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-drive-error",
+        "name": "Notificar Falha Google Drive Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          4864,
+          912
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "http://notebooklm_receiver:8555/api/notebooklm/auth-status",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 30000
+          }
+        },
+        "id": "nfe-check-notebooklm-auth",
+        "name": "Verificar Auth NotebookLM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          5328,
+          620
+        ],
+        "executeOnce": true,
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "nfeDaemonFlowB01",
+            "name": "NFE Daemon Flow B"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-cookies-ok-cond",
+                "leftValue": "={{ $json.auth_ok === true }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-cookies-ok",
+        "name": "Cookies Autorizados?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          5500,
+          620
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $(\"Restaurar IDs do Google Drive\").all();"
+        },
+        "id": "nfe-restore-for-sync",
+        "name": "Preparar Itens para Sync NotebookLM",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          5700,
+          620
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "https://www.googleapis.com/drive/v3/files?q='1Qr_BEU_s0EyDN1MQe_1bD5J6HmdVo_Xd'+in+parents+and+name='cookies.txt'+and+trashed=false&fields=files(id,name,modifiedTime,md5Checksum)",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "googleDriveOAuth2Api",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "id": "nfe-capture-baseline-cookies",
+        "name": "Capturar Baseline cookies.txt",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          5500,
+          420
+        ],
+        "credentials": {
+          "googleDriveOAuth2Api": {
+            "id": "tlHY3yFwTT7HeaIp",
+            "name": "Google Drive account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const files = $json.files || [];\nconst f = files[0] || {};\nlet batch_id = \"N/A\";\ntry { batch_id = $(\"Validar Lote Aprovado\").first().json.batch_id || \"N/A\"; } catch(e) {}\nreturn [{ json: { baselineMd5: f.md5Checksum || null, baselineModifiedTime: f.modifiedTime || null, batch_id, attempt: 1 } }];"
+        },
+        "id": "nfe-init-cookie-wait",
+        "name": "Inicializar Espera de Cookies",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          5700,
+          420
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\");\n  const batchId = esc($json.batch_id || \"N/A\");\n  const rawErr = $(\"Verificar Auth NotebookLM\").first().json.error;\n  const errStr = typeof rawErr === \"object\" && rawErr !== null ? (rawErr.message || JSON.stringify(rawErr)) : String(rawErr || \"Cookies expirados\");\n  const err = esc(errStr.slice(0, 200));\n  const text = \"🔐 <b>SEFAZ Pipeline — Cookies do NotebookLM Não Autorizados</b>\\n\\n\" +\n    \"<b>Lote em espera:</b> <code>\" + batchId + \"</code>\\n\" +\n    \"<b>Motivo:</b> <code>\" + err + \"</code>\\n\\n\" +\n    \"⏳ O fluxo <b>não gerou erro</b> e ficará aguardando a atualização do arquivo <code>cookies.txt</code> em:\\n\" +\n    \"<code>G:\\\\Meu Drive\\\\Gemini Notebook\\\\RFB\\\\Cookies</code>\\n\\n\" +\n    \"Assim que você atualizar o arquivo, o processo retomará automaticamente.\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-cookies-unauth",
+        "name": "Notificar Cookies Nao Autorizados Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          5900,
+          420
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "resume": "timeInterval",
+          "amount": 60,
+          "unit": "seconds"
+        },
+        "id": "nfe-wait-cookies",
+        "name": "Aguardar Atualizacao Cookies",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          6100,
+          420
+        ],
+        "webhookId": "22cdeecf-8610-4240-b9b0-b16e7414a645"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "http://notebooklm_receiver:8555/api/notebooklm/auth-status",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 30000
+          }
+        },
+        "id": "nfe-check-notebooklm-auth-loop",
+        "name": "Verificar Auth NotebookLM (Loop)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          6300,
+          420
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "nfeDaemonFlowB01",
+            "name": "NFE Daemon Flow B"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-auth-returned-cond",
+                "leftValue": "={{ $json.auth_ok === true }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-auth-returned",
+        "name": "Auth Voltou?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          6500,
+          420
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "https://www.googleapis.com/drive/v3/files?q='1Qr_BEU_s0EyDN1MQe_1bD5J6HmdVo_Xd'+in+parents+and+name='cookies.txt'+and+trashed=false&fields=files(id,name,modifiedTime,md5Checksum)",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "googleDriveOAuth2Api",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "id": "nfe-list-cookies-drive-loop",
+        "name": "Listar cookies.txt no Drive (Loop)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          6500,
+          240
+        ],
+        "credentials": {
+          "googleDriveOAuth2Api": {
+            "id": "tlHY3yFwTT7HeaIp",
+            "name": "Google Drive account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const files = $json.files || [];\nconst f = files[0] || {};\nconst init = $(\"Inicializar Espera de Cookies\").first().json || {};\nconst loopAuth = $(\"Verificar Auth NotebookLM (Loop)\").first().json || {};\nconst lastMeta = loopAuth.last_cookies_meta || {};\nconst md5 = f.md5Checksum || null;\nconst changed = Boolean(f.id && md5 && md5 !== init.baselineMd5 && md5 !== lastMeta.md5Checksum);\nreturn [{ json: { changed, fileId: f.id || null, modifiedTime: f.modifiedTime || null, md5Checksum: md5 } }];"
+        },
+        "id": "nfe-eval-cookies-drive",
+        "name": "Avaliar Mudanca cookies.txt",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          6700,
+          240
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-cookies-changed-cond",
+                "leftValue": "={{ $json.changed === true }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-cookies-changed",
+        "name": "cookies.txt Atualizado?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          6900,
+          240
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.fileId }}?alt=media",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "googleDriveOAuth2Api",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "text"
+              }
+            },
+            "timeout": 30000
+          }
+        },
+        "id": "nfe-download-cookies-drive",
+        "name": "Baixar cookies.txt do Drive",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          7100,
+          240
+        ],
+        "credentials": {
+          "googleDriveOAuth2Api": {
+            "id": "tlHY3yFwTT7HeaIp",
+            "name": "Google Drive account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "http://notebooklm_receiver:8555/api/notebooklm/import-cookies",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ cookies_txt: $json.data, modifiedTime: $(\"Avaliar Mudanca cookies.txt\").first().json.modifiedTime, md5Checksum: $(\"Avaliar Mudanca cookies.txt\").first().json.md5Checksum }) }}",
+          "options": {
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 30000
+          }
+        },
+        "id": "nfe-import-cookies-nblm",
+        "name": "Importar Cookies no NotebookLM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          7300,
+          240
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "nfeDaemonFlowB01",
+            "name": "NFE Daemon Flow B"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-imported-cookies-ok-cond",
+                "leftValue": "={{ $json.auth_ok === true }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-imported-cookies-ok",
+        "name": "Cookies Importados Validos?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          7500,
+          240
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => { const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\"); let batchId = \"N/A\"; try { batchId = esc($(\"Validar Lote Aprovado\").first().json.batch_id || \"N/A\"); } catch(e) {} const text = \"✅ <b>SEFAZ Pipeline — Cookies do NotebookLM Autorizados</b>\\n\\n\" +   \"<b>Lote:</b> <code>\" + batchId + \"</code>\\n\" +   \"Sessão restabelecida com sucesso. Prosseguindo com a sincronização no NotebookLM...\"; return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-cookies-ok",
+        "name": "Notificar Cookies Atualizados Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          6700,
+          520
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\");\n  const rawErr = $json.error;\n  const errStr = typeof rawErr === \"object\" && rawErr !== null ? (rawErr.message || JSON.stringify(rawErr)) : String(rawErr || \"Cookies ainda inválidos\");\n  const err = esc(errStr.slice(0, 200));\n  const text = \"⚠️ <b>SEFAZ Pipeline — cookies.txt Atualizado, mas Ainda Inválido</b>\\n\\n\" +\n    \"<b>Detalhe:</b> <code>\" + err + \"</code>\\n\" +\n    \"Exporte novamente os cookies logados no NotebookLM para continuar aguardando.\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-cookies-still-bad",
+        "name": "Notificar Cookies Ainda Invalidos Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          7500,
+          60
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const d = $json;\n  const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\");\n  if (d.status !== \"pending\") {\n    return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", text: \"ℹ️ <b>SEFAZ Monitor</b>: Documentos já estavam na fila (skipped: \" + (d.skipped ?? 0) + \")\" });\n  }\n  const text = \"📋 <b>SEFAZ Monitor — Novo Lote Enfileirado</b>\\n\\n\" +\n    \"<b>Batch ID:</b> <code>\" + esc(d.batch_id) + \"</code>\\n\" +\n    \"<b>Documentos adicionados:</b> \" + (d.added ?? 1) + \"\\n\" +\n    \"<b>Status:</b> Aguardando aprovação humana via Hermes Gatekeeper.\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-batch-enqueued",
+        "name": "Notificar Lote Enfileirado Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          2100,
+          320
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const d = $json;\n  const batchId = $(\"Validar Lote Aprovado\").first().json.batch_id || d.batch_id || \"N/A\";\n  const text = \"🚨 <b>SEFAZ Monitor — Falha no Envio de E-mail (SMTP)</b>\\n\\n\" +\n    \"<b>Batch ID:</b> <code>\" + batchId + \"</code>\\n\" +\n    \"<b>Status na Fila:</b> Marcado como 'uncertain' / pendente de reconciliação.\\n\" +\n    \"<b>Ação:</b> Verifique as credenciais SMTP e a conexão de rede.\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-email-failure",
+        "name": "Notificar Falha Email Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          1750,
+          -176
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "const prev = $input.first().json;\nlet attempt = Number(prev.attempt || 1) + 1;\nconst baselineMd5 = prev.baselineMd5 || $(\"Inicializar Espera de Cookies\").first().json.baselineMd5;\nconst baselineModifiedTime = prev.baselineModifiedTime || $(\"Inicializar Espera de Cookies\").first().json.baselineModifiedTime;\nlet batch_id = prev.batch_id;\ntry { batch_id = batch_id || $(\"Validar Lote Aprovado\").first().json.batch_id; } catch(e) {}\nreturn [{ json: { baselineMd5, baselineModifiedTime, batch_id, attempt } }];"
+        },
+        "id": "nfe-inc-cookie-attempt",
+        "name": "Incrementar Tentativa Cookies",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          5950,
+          240
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-wait-limit-cond",
+                "leftValue": "={{ Number($json.attempt || 1) }}",
+                "rightValue": 60,
+                "operator": {
+                  "type": "number",
+                  "operation": "gte"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-wait-limit",
+        "name": "Limite de Espera Atingido?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          6050,
+          420
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const batch_id = $(\"Validar Lote Aprovado\").first().json.batch_id || $json.batch_id || \"N/A\";\nreturn [{\n  json: {\n    batch_id,\n    action: \"record_step\",\n    step: \"notebooklm\",\n    outcome: \"uncertain\",\n    failure: {\n      items: [],\n      message: \"Timeout aguardando atualização de cookies.txt no Google Drive (60 tentativas atingidas).\"\n    }\n  }\n}];"
+        },
+        "id": "nfe-prep-cookie-timeout-fail",
+        "name": "Preparar Falha Timeout Cookies",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          6150,
+          600
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.telegram.org/<TELEGRAM_BOT_TOKEN>/sendMessage",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ (() => {\n  const d = $json;\n  const esc = s => String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\");\n  let batchId = \"N/A\";\n  try { batchId = esc($(\"Validar Lote Aprovado\").first().json.batch_id || d.batch_id || \"N/A\"); } catch(e) { batchId = esc(d.batch_id || \"N/A\"); }\n  let failure = {};\n  try { failure = $(\"Consolidar Resultado NotebookLM\").first().json.failure || d.failure || {}; } catch(e) { failure = d.failure || {}; }\n  const errMsg = esc(failure.message || d.message || \"Erro desconhecido na sincronização\");\n  const items = Array.isArray(failure.items) ? failure.items.map(i => \"• \" + esc(i.title)).join(\"\\n\") : \"\";\n  const text = \"🚨 <b>SEFAZ Monitor — Falha no Sync NotebookLM</b>\\n\\n\" +\n    \"<b>Batch ID:</b> <code>\" + batchId + \"</code>\\n\" +\n    \"<b>Status na Fila:</b> Marcado como 'uncertain' (needs_reconciliation).\\n\" +\n    \"<b>Erro:</b> <code>\" + errMsg.slice(0, 500) + \"</code>\" +\n    (items ? \"\\n\\n<b>Documentos com falha:</b>\\n\" + items : \"\") +\n    \"\\n\\nℹ️ O Watchdog tentará a reconciliação automática.\";\n  return JSON.stringify({ chat_id: \"<TELEGRAM_CHAT_ID>\", parse_mode: \"HTML\", disable_web_page_preview: true, text });\n})() }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "nfe-notify-notebook-failure",
+        "name": "Notificar Falha NotebookLM Telegram",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.1,
+        "position": [
+          6480,
+          1088
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "nfe-if-has-superseded-cond",
+                "leftValue": "={{ Boolean($json.removed && $json.removed.length > 0) }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "nfe-if-has-superseded",
+        "name": "Existem Superados a Renomear?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          6950,
+          800
+        ]
       }
     ],
     "connections": {
@@ -1512,6 +2004,11 @@
               "node": "Obter Pagina",
               "type": "main",
               "index": 0
+            },
+            {
+              "node": "Notificar Disparo Telegram",
+              "type": "main",
+              "index": 0
             }
           ]
         ]
@@ -1520,7 +2017,7 @@
         "main": [
           [
             {
-              "node": "Extrair Itens da P├ígina",
+              "node": "Extrair Itens da Página",
               "type": "main",
               "index": 0
             }
@@ -1567,22 +2064,22 @@
           ]
         ]
       },
-      "Extrair Itens da P├ígina": {
+      "Extrair Itens da Página": {
         "main": [
           [
             {
-              "node": "Filtrar Novos pelo Cat├ílogo",
+              "node": "Filtrar Novos pelo Catálogo",
               "type": "main",
               "index": 0
             }
           ]
         ]
       },
-      "Filtrar Novos pelo Cat├ílogo": {
+      "Filtrar Novos pelo Catálogo": {
         "main": [
           [
             {
-              "node": "Preparar Documentos Aprovados",
+              "node": "Tem Novos Documentos?",
               "type": "main",
               "index": 0
             }
@@ -1645,7 +2142,15 @@
         ]
       },
       "Confirmar Lote para Hermes": {
-        "main": []
+        "main": [
+          [
+            {
+              "node": "Notificar Lote Enfileirado Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       },
       "Webhook do Fluxo B": {
         "main": [
@@ -1909,7 +2414,7 @@
         "main": [
           [
             {
-              "node": "Sync NotebookLM",
+              "node": "Verificar Auth NotebookLM",
               "type": "main",
               "index": 0
             }
@@ -1939,16 +2444,48 @@
         ]
       },
       "Concluir Lote Aprovado": {
-        "main": []
+        "main": [
+          [
+            {
+              "node": "Existem Superados a Renomear?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       },
       "Registrar Falha Ambigua do E-mail": {
-        "main": []
+        "main": [
+          [
+            {
+              "node": "Notificar Falha Email Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       },
       "Registrar Falha Ambigua do Google Drive": {
-        "main": []
+        "main": [
+          [
+            {
+              "node": "Notificar Falha Google Drive Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       },
       "Registrar Falha Ambigua do NotebookLM": {
-        "main": []
+        "main": [
+          [
+            {
+              "node": "Notificar Falha NotebookLM Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       },
       "Consolidar Resultado NotebookLM": {
         "main": [
@@ -1978,28 +2515,372 @@
             }
           ]
         ]
+      },
+      "Notificar Disparo Telegram": {
+        "main": []
+      },
+      "Tem Novos Documentos?": {
+        "main": [
+          [
+            {
+              "node": "Preparar Documentos Aprovados",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Notificar Triagem Sem Novidades",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notificar Triagem Sem Novidades": {
+        "main": []
+      },
+      "Notificar Falha Google Drive Telegram": {
+        "main": []
+      },
+      "Verificar Auth NotebookLM": {
+        "main": [
+          [
+            {
+              "node": "Cookies Autorizados?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Cookies Autorizados?": {
+        "main": [
+          [
+            {
+              "node": "Preparar Itens para Sync NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Capturar Baseline cookies.txt",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Preparar Itens para Sync NotebookLM": {
+        "main": [
+          [
+            {
+              "node": "Sync NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Capturar Baseline cookies.txt": {
+        "main": [
+          [
+            {
+              "node": "Inicializar Espera de Cookies",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Inicializar Espera de Cookies": {
+        "main": [
+          [
+            {
+              "node": "Notificar Cookies Nao Autorizados Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notificar Cookies Nao Autorizados Telegram": {
+        "main": [
+          [
+            {
+              "node": "Limite de Espera Atingido?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Aguardar Atualizacao Cookies": {
+        "main": [
+          [
+            {
+              "node": "Verificar Auth NotebookLM (Loop)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Verificar Auth NotebookLM (Loop)": {
+        "main": [
+          [
+            {
+              "node": "Auth Voltou?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Auth Voltou?": {
+        "main": [
+          [
+            {
+              "node": "Notificar Cookies Atualizados Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Listar cookies.txt no Drive (Loop)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Listar cookies.txt no Drive (Loop)": {
+        "main": [
+          [
+            {
+              "node": "Avaliar Mudanca cookies.txt",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Avaliar Mudanca cookies.txt": {
+        "main": [
+          [
+            {
+              "node": "cookies.txt Atualizado?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "cookies.txt Atualizado?": {
+        "main": [
+          [
+            {
+              "node": "Baixar cookies.txt do Drive",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Incrementar Tentativa Cookies",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Baixar cookies.txt do Drive": {
+        "main": [
+          [
+            {
+              "node": "Importar Cookies no NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Importar Cookies no NotebookLM": {
+        "main": [
+          [
+            {
+              "node": "Cookies Importados Validos?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Cookies Importados Validos?": {
+        "main": [
+          [
+            {
+              "node": "Notificar Cookies Atualizados Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Notificar Cookies Ainda Invalidos Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notificar Cookies Ainda Invalidos Telegram": {
+        "main": [
+          [
+            {
+              "node": "Incrementar Tentativa Cookies",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notificar Cookies Atualizados Telegram": {
+        "main": [
+          [
+            {
+              "node": "Preparar Itens para Sync NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Incrementar Tentativa Cookies": {
+        "main": [
+          [
+            {
+              "node": "Limite de Espera Atingido?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Limite de Espera Atingido?": {
+        "main": [
+          [
+            {
+              "node": "Preparar Falha Timeout Cookies",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Aguardar Atualizacao Cookies",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Preparar Falha Timeout Cookies": {
+        "main": [
+          [
+            {
+              "node": "Registrar Falha Ambigua do NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Existem Superados a Renomear?": {
+        "main": [
+          [
+            {
+              "node": "Renomear Superados NotebookLM",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          []
+        ]
       }
     },
     "settings": {
       "executionOrder": "v1",
-      "binaryMode": "separate"
+      "binaryMode": "separate",
+      "availableInMCP": true
     },
     "staticData": null,
     "meta": {
       "templateCredsSetupCompleted": true
     },
     "nodeGroups": [],
-    "pinData": {},
-    "versionId": "4a5d8b4f-f908-47de-800e-c460681df5e5",
-    "activeVersionId": "4a5d8b4f-f908-47de-800e-c460681df5e5",
-    "versionCounter": 60,
+    "pinData": {
+      "Webhook do Changedetection": [
+        {
+          "json": {
+            "headers": {
+              "host": "n8n:5678",
+              "user-agent": "changedetection.io",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept": "*/*",
+              "connection": "keep-alive",
+              "content-type": "application/json",
+              "content-length": "574"
+            },
+            "params": {},
+            "query": {},
+            "body": {
+              "version": "1.0",
+              "title": "ChangeDetection.io Notification - https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=04BIflQt1aY=",
+              "message": "{ \"title\": \"Nfe - Notas T\\u00e9cnicas\", \"url\": \"https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=04BIflQt1aY=\", \"diff\": \"(added) \\n(added)       Nota T\\u00e9cnica NT2023.002_v1.02 - Publicada em 27/10/2026\\n(added)       Elimina\\u00e7\\u00e3o da autoriza\\u00e7\\u00e3o ass\\u00edncrona e dos servi\\u00e7os de inutiliza\\u00e7\\u00e3o.\" }",
+              "attachments": [],
+              "type": "info"
+            },
+            "webhookUrl": "https://eric-adventure-compete-graphics.trycloudflare.com/webhook/alerta-zen",
+            "executionMode": "production"
+          },
+          "pairedItem": {
+            "item": 0
+          }
+        }
+      ]
+    },
+    "versionId": "6d158506-e789-42e1-bda4-042e819e0016",
+    "activeVersionId": "6d158506-e789-42e1-bda4-042e819e0016",
+    "versionCounter": 66,
     "triggerCount": 2,
     "sourceWorkflowId": null,
     "tags": [],
-    "shared": [],
+    "shared": [
+      {
+        "updatedAt": "2026-10-27T21:46:17.151Z",
+        "createdAt": "2026-10-27T21:46:17.151Z",
+        "role": "workflow:owner",
+        "workflowId": "2SvZmrqtG96GMlFS",
+        "projectId": "4XV5E7tmpuBrbNPH",
+        "project": {
+          "updatedAt": "2026-11-03T20:12:31.907Z",
+          "createdAt": "2026-10-20T20:19:04.064Z",
+          "id": "4XV5E7tmpuBrbNPH",
+          "name": "Marcelo Rodrigues <mjseabra@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "57bc2eaa-1584-4527-a111-4017560b3f4e"
+        }
+      }
+    ],
     "versionMetadata": {
-      "name": "Version 4a5d8b4f",
-      "description": ""
+      "name": "SEFAZ NF-e – Monitoramento e Aprovação Manual",
+      "description": null
     }
   }
 ]
