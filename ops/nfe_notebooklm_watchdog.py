@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Keeps the NotebookLM session alive and self-heals batches held after an auth failure."""
+"""Keeps the NotebookLM session alive and self-heals batches held after an auth failure.
+
+Strategies combined:
+A. Proactive scheduled renewal — checks auth TTL and refreshes *before* expiry.
+C. Persistent native session / multiple profiles — rotates storage_state profiles so a
+   single invalidated session does not block the pipeline.
+D. Automatic reprocessing of held batches — reconcile() runs whenever the session is
+   valid, not only on the False->True transition.
+"""
 import json
 import os
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 CLI = os.environ.get("NOTEBOOKLM_CLI", "/home/ubuntu/.venvs/notebooklm/bin/notebooklm")
@@ -14,6 +21,14 @@ STATE_FILE = Path(os.environ.get("WATCHDOG_STATE", "/home/ubuntu/.nfe-notebooklm
 TELEGRAM_TARGET = os.environ.get("TELEGRAM_TARGET", "telegram:123456789")
 HERMES_SEND = ("docker", "exec", "-i", "hermes-agent", "/opt/hermes/bin/hermes", "send", "--json", "--to", TELEGRAM_TARGET)
 RUN_TIMEOUT = 300
+
+# TTL thresholds (seconds)
+EARLY_WARNING_TTL = int(os.environ.get("NOTEBOOKLM_EARLY_WARNING_TTL", "86400"))   # 24 h
+RENEW_TTL_THRESHOLD = int(os.environ.get("NOTEBOOKLM_RENEW_TTL_THRESHOLD", "43200"))  # 12 h
+
+# Profiles to rotate through (persistent storage_state sessions)
+_PROFILES_ENV = os.environ.get("NOTEBOOKLM_PROFILES", "default,secondary")
+PROFILES = [p.strip() for p in _PROFILES_ENV.split(",") if p.strip()] or ["default"]
 
 
 def run(args):
@@ -38,7 +53,48 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state))
 
 
+def cli_auth_check():
+    """Return (auth_ok, expires_at, ttl_seconds, error) from the NotebookLM CLI."""
+    result = run([CLI, "auth", "check", "--test", "--passive", "--json"])
+    if result.returncode != 0:
+        return False, None, None, (result.stderr or result.stdout or "auth check failed").strip()
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, json.JSONDecodeError):
+        data = {}
+    auth_ok = bool(data.get("auth_ok", result.returncode == 0))
+    expires_at = data.get("expires_at") or data.get("expires") or None
+    ttl_seconds = data.get("ttl_seconds")
+    if expires_at and ttl_seconds is None:
+        try:
+            from datetime import datetime, timezone
+            expires_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            ttl_seconds = int((expires_dt - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            ttl_seconds = None
+    return auth_ok, expires_at, ttl_seconds, None if auth_ok else (data.get("error") or "auth check failed")
+
+
+def cli_auth_refresh(profile):
+    """Renew the session for a given profile. Returns (ok, stdout, stderr)."""
+    args = [CLI]
+    if profile:
+        args.extend(["--profile", profile])
+    args.extend(["auth", "refresh", "--verify"])
+    result = run(args)
+    return result.returncode == 0, (result.stdout or "").strip(), (result.stderr or "").strip()
+
+
+def existing_drive_ids():
+    result = run([CLI, "source", "list", "-n", NOTEBOOK_ID, "--json"])
+    if result.returncode:
+        raise RuntimeError("source list failed")
+    return {s.get("drive_document_id") for s in json.loads(result.stdout).get("sources", [])}
+
+
 def daemon(path, token, payload=None):
+    import urllib.request
+
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
         DAEMON + path,
@@ -48,13 +104,6 @@ def daemon(path, token, payload=None):
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read())
-
-
-def existing_drive_ids():
-    result = run([CLI, "source", "list", "-n", NOTEBOOK_ID, "--json"])
-    if result.returncode:
-        raise RuntimeError("source list failed")
-    return {s.get("drive_document_id") for s in json.loads(result.stdout).get("sources", [])}
 
 
 def reconcile(flux_b, operator):
@@ -97,29 +146,72 @@ def reconcile(flux_b, operator):
 
 def main():
     state = load_state()
-    refreshed = run([CLI, "auth", "refresh", "--verify"])
-    if refreshed.returncode:
-        if state.get("auth_ok", True):
+    previously_ok = bool(state.get("auth_ok", True))
+
+    auth_ok, expires_at, ttl_seconds, error = cli_auth_check()
+
+    # --- A: proactive early warning before expiry ---
+    if auth_ok and ttl_seconds is not None and ttl_seconds < EARLY_WARNING_TTL:
+        if not state.get("early_warning_sent"):
+            hours = max(1, ttl_seconds // 3600)
             telegram(
-                "Atenção: o login do NotebookLM expirou e a renovação automática falhou.\n"
-                "Os e-mails e o Drive continuam funcionando; só o vínculo com o NotebookLM está parado.\n"
-                "Quando o login for renovado, o sistema conclui sozinho os lotes pendentes."
+                "Atenção: a sessão do NotebookLM expira em aproximadamente %d hora(s) "
+                "(TTL ~%ds). Renovando proativamente antes do vencimento." % (hours, ttl_seconds)
             )
-        state["auth_ok"] = False
+            state["early_warning_sent"] = True
+            save_state(state)
+
+    # --- A + C: renew automatically when missing or close to expiry, rotating profiles ---
+    needs_renewal = (not auth_ok) or (ttl_seconds is not None and ttl_seconds < RENEW_TTL_THRESHOLD)
+    refreshed = False
+    if needs_renewal:
+        last_error = None
+        for profile in PROFILES:
+            ok, stdout, stderr = cli_auth_refresh(profile)
+            if ok:
+                refreshed = True
+                break
+            last_error = stderr or stdout or "refresh failed for profile " + profile
+
+        if not refreshed:
+            if previously_ok:
+                telegram(
+                    "Atenção: a renovação automática do NotebookLM falhou em todos os perfis "
+                    "(%s). Os e-mails e o Drive continuam funcionando; só o vínculo com o "
+                    "NotebookLM está parado." % ", ".join(PROFILES)
+                )
+            state["auth_ok"] = False
+            state["early_warning_sent"] = False
+            save_state(state)
+            print("auth refresh failed for all profiles:", last_error, file=sys.stderr)
+            return 1
+
+        # Re-check after refresh
+        auth_ok, expires_at, ttl_seconds, error = cli_auth_check()
+
+    # --- A + D: when session is valid, reconcile held batches and clear flags ---
+    if auth_ok:
+        if not previously_ok:
+            telegram("O login do NotebookLM foi restabelecido.")
+        state["auth_ok"] = True
+        state["early_warning_sent"] = False
+        if needs_renewal and refreshed:
+            state["last_renewed_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         save_state(state)
-        return 1
-    if not state.get("auth_ok", True):
-        telegram("O login do NotebookLM foi restabelecido.")
-    state["auth_ok"] = True
-    save_state(state)
-    flux_b = os.environ.get("QUEUE_FLOW_B_TOKEN", "")
-    operator = os.environ.get("QUEUE_OPERATOR_TOKEN", "")
-    if flux_b and operator:
-        try:
-            reconcile(flux_b, operator)
-        except Exception as error:
-            print("reconcile failed:", repr(error), file=sys.stderr)
-            return 2
+
+        flux_b = os.environ.get("QUEUE_FLOW_B_TOKEN", "")
+        operator = os.environ.get("QUEUE_OPERATOR_TOKEN", "")
+        if flux_b and operator:
+            try:
+                reconcile(flux_b, operator)
+            except Exception as error:
+                print("reconcile failed:", repr(error), file=sys.stderr)
+                return 2
+    else:
+        state["auth_ok"] = False
+        state["early_warning_sent"] = False
+        save_state(state)
+
     return 0
 
 

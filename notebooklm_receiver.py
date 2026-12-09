@@ -16,10 +16,20 @@ BIND_HOST = os.environ.get("BIND_HOST", "0.0.0.0")
 SCRIPT_DRIVE = "/home/ubuntu/scripts/add_drive_to_notebooklm.py"
 NOTEBOOK_ID = os.environ.get("NOTEBOOKLM_ID", "00934ae7-9818-4fa4-a698-2249cd5270f9")
 CLI_PATH = os.environ.get("NOTEBOOKLM_CLI", "/home/ubuntu/.venvs/notebooklm/bin/notebooklm")
+NOTEBOOKLM_PROFILES = [
+    p.strip() for p in os.environ.get("NOTEBOOKLM_PROFILES", "default,secondary").split(",") if p.strip()
+]
+NOTEBOOKLM_AUTH_CHECK_TIMEOUT = int(os.environ.get("NOTEBOOKLM_AUTH_CHECK_TIMEOUT", "30"))
+NOTEBOOKLM_AUTH_REFRESH_TIMEOUT = int(os.environ.get("NOTEBOOKLM_AUTH_REFRESH_TIMEOUT", "120"))
+NOTEBOOKLM_IMPORT_COOKIES_TIMEOUT = int(os.environ.get("NOTEBOOKLM_IMPORT_COOKIES_TIMEOUT", "60"))
 TELEGRAM_DECISION_CHAT_ID = int(os.environ.get("TELEGRAM_DECISION_CHAT_ID", "123456789"))
 CACHE_DIR = os.environ.get("PDF_CACHE_DIR", "/home/ubuntu/nfe-pdf-cache")
 CATALOG_PATH = os.environ.get(
     "CATALOG_PATH", "/home/ubuntu/data/notebooklm_catalog.json"
+)
+COOKIES_META_PATH = os.environ.get(
+    "COOKIES_META_PATH",
+    os.path.join(os.path.dirname(CATALOG_PATH), "notebooklm_cookies_meta.json"),
 )
 QUEUE_PATH = os.environ.get(
     "QUEUE_PATH", os.path.join(os.path.dirname(CATALOG_PATH), "fila_pendencias.json")
@@ -103,6 +113,89 @@ def _write_json_atomic(path, data):
 
 def _write_queue_state(state):
     _write_json_atomic(QUEUE_PATH, state)
+
+
+def _notebooklm_cli(args, timeout=30):
+    """Executa um subcomando do notebooklm CLI com timeout limitado."""
+    return subprocess.run(
+        [CLI_PATH] + args,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _notebooklm_auth_status():
+    """Consulta o status da sessão do NotebookLM via CLI."""
+    result = _notebooklm_cli(
+        ["auth", "check", "--test", "--passive", "--json"],
+        timeout=NOTEBOOKLM_AUTH_CHECK_TIMEOUT,
+    )
+    if result.returncode != 0:
+        return {
+            "auth_ok": False,
+            "expires_at": None,
+            "ttl_seconds": None,
+            "last_checked": _utc_now(),
+            "method": "cli",
+            "error": (result.stderr or result.stdout or "auth check failed").strip(),
+        }
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, json.JSONDecodeError):
+        data = {}
+    auth_ok = bool(data.get("auth_ok", result.returncode == 0))
+    expires_at = data.get("expires_at") or data.get("expires") or None
+    ttl_seconds = data.get("ttl_seconds")
+    if expires_at and ttl_seconds is None:
+        try:
+            expires_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            ttl_seconds = int((expires_dt - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            ttl_seconds = None
+    return {
+        "auth_ok": auth_ok,
+        "expires_at": expires_at,
+        "ttl_seconds": ttl_seconds,
+        "last_checked": _utc_now(),
+        "method": "cli",
+        "error": None if auth_ok else (data.get("error") or "auth check failed"),
+    }
+
+
+def _notebooklm_auth_refresh(profile=None):
+    """Renova a sessão do NotebookLM, tentando um perfil específico quando fornecido."""
+    args = ["auth", "refresh", "--verify"]
+    if profile:
+        args = ["--profile", profile] + args
+    result = _notebooklm_cli(args, timeout=NOTEBOOKLM_AUTH_REFRESH_TIMEOUT)
+    return result.returncode == 0, (result.stdout or "").strip(), (result.stderr or "").strip()
+
+
+def _read_cookies_meta():
+    if not os.path.exists(COOKIES_META_PATH):
+        return {}
+    try:
+        with open(COOKIES_META_PATH, "r", encoding="utf-8") as meta_file:
+            data = json.load(meta_file)
+        return data if isinstance(data, dict) else {}
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+
+
+def _write_cookies_meta(meta):
+    _write_json_atomic(COOKIES_META_PATH, meta)
+
+
+def _notebooklm_import_cookies(cookies_path, profile=None):
+    """Importa um arquivo cookies.txt para o perfil indicado do NotebookLM."""
+    if not os.path.isabs(cookies_path) or not os.path.isfile(cookies_path):
+        return False, "", "cookies_path must be an existing absolute file path"
+    args = ["auth", "import-cookies", cookies_path]
+    if profile:
+        args = ["--profile", profile] + args
+    result = _notebooklm_cli(args, timeout=NOTEBOOKLM_IMPORT_COOKIES_TIMEOUT)
+    return result.returncode == 0, (result.stdout or "").strip(), (result.stderr or "").strip()
 
 
 def _read_catalog_for_queue():
@@ -355,10 +448,42 @@ class Handler(BaseHTTPRequestHandler):
             raise QueueAPIError(400, "INVALID_JSON_SHAPE", "The JSON body must be an object")
         return payload
 
+    def _notebooklm_auth_status_route(self):
+        try:
+            role = self._require_role({"flux_b", "operator"})
+            status = _notebooklm_auth_status()
+            last_cookies_meta = _read_cookies_meta()
+            self.send_json(
+                200,
+                {
+                    "ok": status.get("auth_ok", False),
+                    "auth_ok": status.get("auth_ok", False),
+                    "expires_at": status.get("expires_at"),
+                    "ttl_seconds": status.get("ttl_seconds"),
+                    "last_checked": status.get("last_checked"),
+                    "error": status.get("error"),
+                    "last_cookies_meta": last_cookies_meta,
+                    "auth": status,
+                    "service": "notebooklm",
+                    "checked_by": role,
+                },
+            )
+        except QueueAPIError as error:
+            self._send_queue_error(error)
+        except Exception as error:
+            print("NotebookLM auth-status failed:", repr(error))
+            self.send_json(
+                500,
+                {"ok": False, "auth_ok": False, "error": {"code": "INTERNAL_ERROR", "message": "Auth status check failed"}},
+            )
+
     def do_GET(self):
         parsed_path = urlsplit(self.path)
         if parsed_path.path == "/api/queue/add" or parsed_path.path == "/api/queue/resolve":
             self.send_error(405)
+            return
+        if parsed_path.path == "/api/notebooklm/auth-status":
+            self._notebooklm_auth_status_route()
             return
         if parsed_path.path != "/api/queue/list":
             super().do_GET()
@@ -1008,6 +1133,12 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path.path in ("/api/queue/add", "/api/queue/resolve"):
             self._handle_queue_request(parsed_path.path)
             return
+        if parsed_path.path == "/api/notebooklm/auth-refresh":
+            self._notebooklm_auth_refresh_route()
+            return
+        if parsed_path.path == "/api/notebooklm/import-cookies":
+            self._notebooklm_import_cookies_route()
+            return
 
         content_length = int(self.headers.get('Content-Length', 0))
         body = self.rfile.read(content_length).decode('utf-8')
@@ -1380,6 +1511,100 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response(404)
         self.end_headers()
+
+    def _notebooklm_auth_refresh_route(self):
+        try:
+            self._require_role("operator")
+            payload = self._read_json_body()
+            profile = payload.get("profile")
+            if profile is not None and (not isinstance(profile, str) or not profile.strip()):
+                raise QueueAPIError(422, "INVALID_PROFILE", "profile must be a non-empty string")
+            ok, stdout, stderr = _notebooklm_auth_refresh(profile.strip() if profile else None)
+            if ok:
+                self.send_json(200, {"ok": True, "action": "auth_refresh", "profile": profile or NOTEBOOKLM_PROFILES[0], "output": stdout})
+            else:
+                self.send_json(503, {"ok": False, "action": "auth_refresh", "profile": profile or NOTEBOOKLM_PROFILES[0], "error": stderr or stdout or "auth refresh failed"})
+        except QueueAPIError as error:
+            self._send_queue_error(error)
+        except Exception as error:
+            print("NotebookLM auth-refresh failed:", repr(error))
+            self.send_json(
+                500,
+                {"ok": False, "error": {"code": "INTERNAL_ERROR", "message": "Auth refresh failed"}},
+            )
+
+    def _notebooklm_import_cookies_route(self):
+        try:
+            self._require_role({"flux_b", "operator"})
+            payload = self._read_json_body()
+            cookies_path = payload.get("cookies_path")
+            cookies_txt = payload.get("cookies_txt")
+            profile = payload.get("profile")
+            modified_time = payload.get("modifiedTime")
+            md5_checksum = payload.get("md5Checksum")
+
+            has_path = isinstance(cookies_path, str) and bool(cookies_path.strip())
+            has_txt = isinstance(cookies_txt, str) and bool(cookies_txt.strip())
+            if not has_path and not has_txt:
+                raise QueueAPIError(422, "INVALID_COOKIES_INPUT", "cookies_txt or cookies_path is required")
+            if profile is not None and (not isinstance(profile, str) or not profile.strip()):
+                raise QueueAPIError(422, "INVALID_PROFILE", "profile must be a non-empty string")
+
+            target_profile = profile.strip() if profile else None
+            temp_path = None
+            try:
+                if has_txt:
+                    fd, temp_path = tempfile.mkstemp(prefix="nblm-cookies-", suffix=".txt")
+                    if os.name != "nt":
+                        os.chmod(temp_path, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+                        tmp_file.write(cookies_txt)
+                    import_target = temp_path
+                else:
+                    import_target = cookies_path.strip()
+
+                ok, stdout, stderr = _notebooklm_import_cookies(import_target, target_profile)
+            finally:
+                if temp_path:
+                    try:
+                        os.unlink(temp_path)
+                    except FileNotFoundError:
+                        pass
+
+            cookies_meta = _read_cookies_meta()
+            if modified_time or md5_checksum:
+                cookies_meta = {
+                    "modifiedTime": modified_time,
+                    "md5Checksum": md5_checksum,
+                    "updated_at": _utc_now(),
+                }
+                _write_cookies_meta(cookies_meta)
+
+            status = _notebooklm_auth_status() if ok else {
+                "auth_ok": False,
+                "error": stderr or stdout or "import cookies failed",
+            }
+            auth_ok = bool(ok and status.get("auth_ok"))
+            self.send_json(
+                200,
+                {
+                    "ok": auth_ok,
+                    "auth_ok": auth_ok,
+                    "action": "import_cookies",
+                    "profile": target_profile or NOTEBOOKLM_PROFILES[0],
+                    "output": stdout,
+                    "error": None if auth_ok else (status.get("error") or stderr or stdout or "import cookies failed"),
+                    "last_cookies_meta": cookies_meta,
+                },
+            )
+        except QueueAPIError as error:
+            self._send_queue_error(error)
+        except Exception as error:
+            print("NotebookLM import-cookies failed:", repr(error))
+            self.send_json(
+                500,
+                {"ok": False, "auth_ok": False, "error": {"code": "INTERNAL_ERROR", "message": "Import cookies failed"}},
+            )
 
     def log_message(self, format, *args):
         pass
