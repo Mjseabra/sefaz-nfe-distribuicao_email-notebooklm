@@ -49,40 +49,13 @@ Monitoramento simplificado de publicações oficiais no **Portal da NF-e (SEFAZ)
 
 ## Arquitetura da Solução (v2)
 
-```mermaid
-flowchart TD
-  subgraph DET["Fluxo A — Detecção (POST /webhook/alerta-zen)"]
-    SEFAZ["Portal SEFAZ NF-e\n(ChangeDetection.io)"]
-    SEFAZ --> DL_PG["Baixar Página SEFAZ\n(n8n HTTP Request)"]
-    DL_PG --> EXT["Extrair Links Recentes\n(últimos 7 dias)"]
-    EXT --> DEDUP["Deduplicar por href\n(Data Table SEFAZ_NFe_V2)"]
-    DEDUP --> SAVE_P["Salvar Lote Pendente\n(status = pending)"]
-    SAVE_P --> TG["Notificar Telegram\n(aprova / aprova 1 e 2 / ignora)"]
-  end
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/arquitetura_dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/arquitetura_light.svg" />
+  <img alt="Fluxograma da Arquitetura SEFAZ NF-e v2 — Fluxo A, Fluxo B e Etapa Manual" src="./docs/assets/arquitetura_light.svg" width="100%" />
+</picture>
 
-  subgraph DEC["Fluxo B — Decisão e Entrega (POST /webhook/nfe-v2-decisao)"]
-    HERMES["Hermes Agent\n(Header Auth)"] --> ROUTE{"Ação\n(list | ignore | approve)"}
-    ROUTE -->|list| RESP["Responder JSON ao Hermes"]
-    ROUTE -->|ignore| IG["Marcar como ignored\nna Data Table"] --> RESP
-    ROUTE -->|approve| DL_F["Baixar Arquivo(s) SEFAZ\ne Normalizar Extensão"]
-    DL_F --> TIPO{"Tipo de Arquivo"}
-    TIPO -->|Planilha| GS["Upload + Converter\npara Google Sheets"]
-    TIPO -->|ZIP com .xsd| MD["Descompactar e Consolidar\nem Markdown (.md)"]
-    TIPO -->|Outros| ORI["Upload Original\nno Google Drive"]
-    GS --> MERGE["Unir Resultados Drive"]
-    MD --> MERGE
-    ORI --> MERGE
-    MERGE --> SMTP["Enviar E-mail SMTP HTML\n(anexos originais)"]
-    SMTP --> UPD["Atualizar Status\n(approved / ignored)"] --> RESP
-  end
-
-  subgraph MAN["Etapa Manual — Gemini Notebook"]
-    NB["Abrir Google Drive e adicionar\nfontes selecionadas ao Gemini Notebook"]
-  end
-
-  TG -.->|"Resposta do operador"| HERMES
-  MERGE -.->|"Arquivos prontos no Drive"| NB
-```
+<br />
 
 <details>
 <summary><strong>Explorar inventário dos 36 nós do workflow</strong></summary>

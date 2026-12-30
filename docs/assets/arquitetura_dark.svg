@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="430" viewBox="0 0 920 430" role="img" aria-label="Fluxograma da Arquitetura SEFAZ NF-e v2">
+  <defs>
+    <marker id="arr-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6E7681" />
+    </marker>
+    <marker id="arr-warn-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D29922" />
+    </marker>
+  </defs>
+
+  <rect width="920" height="430" rx="8" fill="#161B22" stroke="#30363D" />
+
+  <!-- FLUXO A -->
+  <rect x="14" y="14" width="892" height="114" rx="8" fill="#0D1117" stroke="#30363D" />
+  <text x="28" y="36" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="600" fill="#4493F8">FLUXO A — DETECÇÃO (POST /webhook/alerta-zen · 8 nós)</text>
+
+  <rect x="28" y="52" width="150" height="58" rx="6" fill="#161B22" stroke="#484F58" />
+  <text x="103" y="76" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#E6EDF3">Portal SEFAZ NF-e</text>
+  <text x="103" y="94" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8B949E">ChangeDetection.io</text>
+
+  <line x1="178" y1="81" x2="206" y2="81" stroke="#6E7681" stroke-width="1.5" marker-end="url(#arr-d)" />
+
+  <rect x="208" y="52" width="152" height="58" rx="6" fill="#161B22" stroke="#484F58" />
+  <text x="284" y="76" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#E6EDF3">Baixar Página SEFAZ</text>
+  <text x="284" y="94" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8B949E">Extrair links (7 dias)</text>
+
+  <line x1="360" y1="81" x2="388" y2="81" stroke="#6E7681" stroke-width="1.5" marker-end="url(#arr-d)" />
+
+  <rect x="390" y="52" width="164" height="58" rx="6" fill="#161B22" stroke="#484F58" />
+  <text x="472" y="76" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#E6EDF3">Deduplicar por href</text>
+  <text x="472" y="94" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8B949E">SEFAZ_NFe_V2 (pending)</text>
+
+  <line x1="554" y1="81" x2="582" y2="81" stroke="#6E7681" stroke-width="1.5" marker-end="url(#arr-d)" />
+
+  <rect x="584" y="52" width="308" height="58" rx="6" fill="#12263F" stroke="#4493F8" stroke-width="1.5" />
+  <text x="738" y="76" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#E6EDF3">Notificar Telegram (Lote Pendente)</text>
+  <text x="738" y="94" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#79C0FF">aprova / aprova 1 e 2 / ignora</text>
+
+  <!-- Dashed link TG -> Hermes -->
+  <path d="M 738 110 L 738 135 L 103 135 L 103 180" fill="none" stroke="#6E7681" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arr-d)" />
+
+  <!-- FLUXO B -->
+  <rect x="14" y="144" width="892" height="200" rx="8" fill="#0D1117" stroke="#30363D" />
+  <text x="28" y="166" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="600" fill="#4493F8">FLUXO B — DECISÃO E ENTREGA (POST /webhook/nfe-v2-decisao · headerAuth · 28 nós)</text>
+
+  <rect x="28" y="182" width="150" height="58" rx="6" fill="#161B22" stroke="#4493F8" />
+  <text x="103" y="206" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#E6EDF3">Hermes Agent</text>
+  <text x="103" y="224" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#8B949E">list | ignore | approve</text>
+
+  <line x1="178" y1="211" x2="206" y2="211" stroke="#6E7681" stroke-width="1.5" marker-end="url(#arr-d)" />
+
+  <rect x="208" y="182" width="152" height="58" rx="6" fill="#161B22" stroke="#484F58" />
+  <text x="284" y="206" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#E6EDF3">Baixar &amp; Normalizar</text>
+  <text x="284" y="224" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8B949E">retry 2x / 3s · Switch</text>
+
+  <!-- 3 branches -->
+  <line x1="360" y1="198" x2="394" y2="198" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+  <line x1="360" y1="211" x2="394" y2="248" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+  <line x1="360" y1="226" x2="394" y2="298" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+
+  <rect x="396" y="178" width="210" height="40" rx="5" fill="#122B1D" stroke="#3FB950" />
+  <text x="501" y="202" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600" fill="#E6EDF3">Planilha → Google Sheets</text>
+
+  <rect x="396" y="228" width="210" height="40" rx="5" fill="#12263F" stroke="#4493F8" />
+  <text x="501" y="252" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600" fill="#E6EDF3">ZIP (.xsd) → Markdown .md</text>
+
+  <rect x="396" y="278" width="210" height="40" rx="5" fill="#161B22" stroke="#484F58" />
+  <text x="501" y="302" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600" fill="#E6EDF3">Outros → Upload Original</text>
+
+  <!-- Merge + SMTP -->
+  <line x1="606" y1="198" x2="644" y2="236" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+  <line x1="606" y1="248" x2="644" y2="248" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+  <line x1="606" y1="298" x2="644" y2="260" stroke="#6E7681" stroke-width="1.3" marker-end="url(#arr-d)" />
+
+  <rect x="646" y="198" width="246" height="100" rx="6" fill="#161B22" stroke="#3FB950" stroke-width="1.6" />
+  <text x="769" y="226" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#E6EDF3">Unir Resultados (Merge)</text>
+  <text x="769" y="248" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8B949E">E-mail SMTP HTML + anexos originais</text>
+  <text x="769" y="274" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#79C0FF">Update status: approved / ignored</text>
+
+  <!-- ETAPA MANUAL -->
+  <line x1="769" y1="298" x2="769" y2="358" stroke="#D29922" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-warn-d)" />
+  <rect x="14" y="360" width="892" height="56" rx="8" fill="#2E2208" stroke="#D29922" stroke-dasharray="5 4" />
+  <text x="30" y="393" font-family="'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="700" fill="#E3B341">ETAPA MANUAL — GEMINI NOTEBOOK:</text>
+  <text x="296" y="393" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">Abrir pasta no Google Drive e selecionar as fontes prontas (Sheets, .md, PDF/XML).</text>
+</svg>
