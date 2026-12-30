@@ -1,0 +1,1418 @@
+{
+  "name": "SEFAZ NF-e v2 – Monitoramento Simples",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alerta-zen",
+        "options": {}
+      },
+      "id": "1b4c903f-5183-43da-b904-ea72723a072b",
+      "name": "Webhook ChangeDetection",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        -400
+      ],
+      "webhookId": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "parameters": {
+        "url": "={{ (() => { const b = $json.body || $json; const m = b.message; const p = typeof m === \"string\" ? (() => { try { return JSON.parse(m); } catch (e) { return {}; } })() : (m || {}); return p.url || b.url || \"\"; })() }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cookie",
+              "value": "AspxAutoDetectCookieSupport=1"
+            },
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "870ef154-28a3-4153-8e3a-02e9c885e97e",
+      "name": "Baixar Pagina SEFAZ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -352,
+        -400
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = String($input.first().json.data || '');\nconst rawBody = $('Webhook ChangeDetection').first().json.body || {};\nlet msg = {};\nif (typeof rawBody.message === 'string') {\n  try { msg = JSON.parse(rawBody.message); } catch (e) { msg = {}; }\n} else if (rawBody.message && typeof rawBody.message === 'object') {\n  msg = rawBody.message;\n}\nconst portalTitle = String(msg.title || rawBody.title || 'Portal SEFAZ').trim();\nconst portalUrl = String(msg.url || rawBody.url || 'https://www.nfe.fazenda.gov.br/portal/principal.aspx').trim();\n\nconst decodeEntities = (s) => String(s || '')\n  .replace(/&amp;/gi, '&')\n  .replace(/&nbsp;/gi, ' ')\n  .replace(/&lt;/gi, '<')\n  .replace(/&gt;/gi, '>')\n  .replace(/&quot;/gi, '\"')\n  .replace(/&#39;/gi, \"'\")\n  .replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(Number(n)))\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nconst months = {\n  jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6,\n  jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12\n};\n\nconst extractLatestDate = (text) => {\n  const found = [];\n  const t = String(text || '');\n  let m;\n  const isoRe = /\\b(20\\d{2})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b/g;\n  while ((m = isoRe.exec(t)) !== null) {\n    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);\n    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) found.push(Date.UTC(y, mo - 1, d));\n  }\n  const brRe = /\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{2,4})\\b/g;\n  while ((m = brRe.exec(t)) !== null) {\n    const d = Number(m[1]), mo = Number(m[2]);\n    let y = Number(m[3]);\n    if (y < 100) y += 2000;\n    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) found.push(Date.UTC(y, mo - 1, d));\n  }\n  const txtRe = /\\b(\\d{1,2})\\s+(?:de\\s+)?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zçã]*\\s+(?:de\\s+)?(20\\d{2})\\b/gi;\n  while ((m = txtRe.exec(t)) !== null) {\n    const d = Number(m[1]);\n    const mo = months[m[2].toLowerCase().slice(0, 3)];\n    const y = Number(m[3]);\n    if (mo && d >= 1 && d <= 31) found.push(Date.UTC(y, mo - 1, d));\n  }\n  if (!found.length) return null;\n  const maxMs = Math.max(...found);\n  const dt = new Date(maxMs);\n  const iso = dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');\n  return { ms: maxMs, iso };\n};\n\nconst nowBrt = new Date(Date.now() - 3 * 3600 * 1000);\nconst todayMs = Date.UTC(nowBrt.getUTCFullYear(), nowBrt.getUTCMonth(), nowBrt.getUTCDate());\nconst seenPage = new Set();\nconst candidates = [];\n\nconst linkRe = /<a[^>]*href=[\"']([^\"']*exibirArquivo[^\"']*)[\"'][^>]*>([\\s\\S]*?)<\\/a>(?:\\s*<br\\s*\\/?>\\s*([\\s\\S]{0,300}?)(?=<\\/p>|<p>|\\s*<a\\b|$))?/gi;\nlet match;\nwhile ((match = linkRe.exec(html)) !== null) {\n  let href = decodeEntities(match[1]).replace(/^\\/+/, '');\n  if (!/^https?:\\/\\//i.test(href)) {\n    href = 'https://www.nfe.fazenda.gov.br/portal/' + href.replace(/^portal\\//i, '');\n  }\n  if (seenPage.has(href)) continue;\n\n  const title = decodeEntities(match[2].replace(/<[^>]+>/g, ' '));\n  const desc = decodeEntities((match[3] || '').replace(/<[^>]+>/g, ' '));\n  if (!title) continue;\n\n  const dt = extractLatestDate(title + ' ' + desc);\n  if (!dt) continue;\n\n  const daysDiff = Math.floor((todayMs - dt.ms) / 86400000);\n  if (daysDiff < -1 || daysDiff > 7) continue;\n\n  seenPage.add(href);\n  candidates.push({ href, title, pubDate: dt.iso });\n}\n\nreturn [{ json: { portalTitle, portalUrl, candidates, totalRecent: candidates.length } }];"
+      },
+      "id": "c26ea7a3-8702-4d20-a735-c9a4644addd8",
+      "name": "Extrair Itens Recentes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -128,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SEFAZ_DATA_TABLE_ID",
+          "cachedResultName": "SEFAZ_NFe_V2"
+        },
+        "returnAll": true
+      },
+      "id": "8d2369dc-e759-4aae-88ca-a79f73946c02",
+      "name": "Ler Links Ja Vistos",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        96,
+        -400
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Extrair Itens Recentes').first().json || {};\nconst candidates = Array.isArray(ctx.candidates) ? ctx.candidates : [];\nconst rows = $input.all();\nconst seen = new Set(rows.map(r => r.json && r.json.href ? String(r.json.href).trim() : '').filter(Boolean));\nconst novos = candidates.filter(c => !seen.has(String(c.href || '').trim()));\n\nif (novos.length === 0) {\n  return [];\n}\n\nconst nowBrt = new Date(Date.now() - 3 * 3600 * 1000);\nconst pad = (n) => String(n).padStart(2, '0');\nconst ymd = '' + nowBrt.getUTCFullYear() + pad(nowBrt.getUTCMonth() + 1) + pad(nowBrt.getUTCDate());\nconst hm = pad(nowBrt.getUTCHours()) + pad(nowBrt.getUTCMinutes());\nconst rand = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0').toUpperCase();\nconst batchId = 'NFE-' + ymd + '-' + hm + '-' + rand;\n\nreturn novos.map((doc, idx) => ({\n  json: {\n    href: doc.href,\n    title: doc.title,\n    portal: ctx.portalTitle || 'Portal SEFAZ',\n    pubDate: doc.pubDate,\n    batchId,\n    itemIndex: idx + 1,\n    status: 'pending',\n    totalDocs: novos.length,\n    portalUrl: ctx.portalUrl || 'https://www.nfe.fazenda.gov.br/portal/principal.aspx'\n  }\n}));"
+      },
+      "id": "a2084fab-7ed9-4108-ac0c-af92be484a8a",
+      "name": "Filtrar Novos e Montar Lote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SEFAZ_DATA_TABLE_ID",
+          "cachedResultName": "SEFAZ_NFe_V2"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "href": "={{ $json.href }}",
+            "title": "={{ $json.title }}",
+            "portal": "={{ $json.portal }}",
+            "pubDate": "={{ $json.pubDate }}",
+            "batchId": "={{ $json.batchId }}",
+            "itemIndex": "={{ $json.itemIndex }}",
+            "status": "={{ $json.status }}"
+          },
+          "schema": [
+            {
+              "id": "href",
+              "displayName": "href",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "portal",
+              "displayName": "portal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pubDate",
+              "displayName": "pubDate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "batchId",
+              "displayName": "batchId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "itemIndex",
+              "displayName": "itemIndex",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4799b43f-1d16-49cf-83a6-27dd301f371f",
+      "name": "Salvar Pendentes na Tabela",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        544,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const docs = $('Filtrar Novos e Montar Lote').all().map(i => i.json);\nif (!docs.length) return [];\n\nconst esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst fmtDate = (iso) => {\n  const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(iso || ''));\n  return m ? m[3] + '/' + m[2] + '/' + m[1] : esc(iso);\n};\n\nconst first = docs[0];\nconst lines = docs.map(d =>\n  d.itemIndex + '. <b>' + esc(d.title) + '</b> (' + fmtDate(d.pubDate) + ')\\n' +\n  '   <a href=\"' + esc(d.href) + '\">Abrir arquivo</a>'\n);\n\nconst telegramHtml =\n  '🔔 <b>Atualização SEFAZ — ' + esc(first.portal) + '</b>\\n' +\n  '📄 <b>' + docs.length + ' documento(s) novo(s)</b> | Lote: <code>' + esc(first.batchId) + '</code>\\n\\n' +\n  lines.join('\\n\\n') +\n  '\\n\\nResponda aqui ao Hermes: <code>aprova</code> (todos), <code>aprova 1 e 2</code> ou <code>ignora</code>.';\n\nreturn [{ json: { telegramHtml, batchId: first.batchId, totalDocs: docs.length } }];"
+      },
+      "id": "426b370d-1dd7-4e05-b3ac-0c96919a0cf8",
+      "name": "Montar Mensagem Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        768,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "TELEGRAM_CHAT_ID",
+        "text": "={{ $json.telegramHtml }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "59e18dd0-3d83-469a-b998-321ff553ad13",
+      "name": "Notificar Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        992,
+        -400
+      ],
+      "webhookId": "00000000-0000-0000-0000-000000000002",
+      "credentials": {
+        "telegramApi": {
+          "id": "CREDENTIAL_TELEGRAM_ID",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nfe-v2-decisao",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "657c9fd8-c37f-48ff-9e99-07803f18fdab",
+      "name": "Webhook Decisao Hermes",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        304
+      ],
+      "webhookId": "00000000-0000-0000-0000-000000000003",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CREDENTIAL_HEADER_AUTH_ID",
+          "name": "NFE Hermes Webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SEFAZ_DATA_TABLE_ID",
+          "cachedResultName": "SEFAZ_NFe_V2"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "keyValue": "pending"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "0e3f1780-65c8-47d4-a3a4-2c5cb2e8dd19",
+      "name": "Buscar Pendentes na Tabela",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -592,
+        464
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook Decisao Hermes').first().json.body || {};\nconst action = String(body.action || '').trim().toLowerCase();\nconst rows = $input.all()\n  .map(i => i.json)\n  .filter(r => r && r.href && r.batchId && r.status === 'pending');\n\nrows.sort((a, b) => (Number(a.id || 0) - Number(b.id || 0)));\n\nconst batchesMap = new Map();\nfor (const r of rows) {\n  if (!batchesMap.has(r.batchId)) {\n    batchesMap.set(r.batchId, {\n      batch_id: r.batchId,\n      portal: r.portal,\n      created_at: r.createdAt || null,\n      max_id: Number(r.id || 0),\n      items: []\n    });\n  }\n  const b = batchesMap.get(r.batchId);\n  b.max_id = Math.max(b.max_id, Number(r.id || 0));\n  b.items.push({\n    id: r.id,\n    itemIndex: Number(r.itemIndex || 0),\n    title: r.title,\n    href: r.href,\n    pubDate: r.pubDate,\n    portal: r.portal\n  });\n}\n\nconst batches = Array.from(batchesMap.values()).sort((a, b) => a.max_id - b.max_id);\nfor (const b of batches) {\n  b.items.sort((x, y) => x.itemIndex - y.itemIndex);\n}\n\nif (action === 'list') {\n  return [{\n    json: {\n      route: 'respond',\n      statusCode: 200,\n      responseBody: {\n        ok: true,\n        pending_count: batches.length,\n        pending_batches: batches.map(({ max_id, ...rest }) => rest)\n      }\n    }\n  }];\n}\n\nif (action !== 'approve' && action !== 'ignore') {\n  return [{\n    json: {\n      route: 'respond',\n      statusCode: 400,\n      responseBody: { ok: false, error: 'Ação inválida. Use list, approve ou ignore.' }\n    }\n  }];\n}\n\nconst requestedBatchId = body.batch_id ? String(body.batch_id).trim() : '';\nlet target = null;\nif (requestedBatchId) {\n  target = batches.find(b => b.batch_id === requestedBatchId) || null;\n} else if (batches.length > 0) {\n  target = batches[batches.length - 1];\n}\n\nif (!target) {\n  return [{\n    json: {\n      route: 'respond',\n      statusCode: 404,\n      responseBody: {\n        ok: false,\n        error: requestedBatchId ? 'Lote pendente não encontrado: ' + requestedBatchId : 'Nenhum lote pendente encontrado.'\n      }\n    }\n  }];\n}\n\nconst reqItems = Array.isArray(body.items)\n  ? body.items.map(Number).filter(n => Number.isInteger(n) && n > 0)\n  : [];\n\nlet selectedItems = target.items;\nlet unselectedItems = [];\nif (reqItems.length > 0) {\n  const wanted = new Set(reqItems);\n  selectedItems = target.items.filter(i => wanted.has(i.itemIndex));\n  unselectedItems = target.items.filter(i => !wanted.has(i.itemIndex));\n}\n\nif (selectedItems.length === 0) {\n  return [{\n    json: {\n      route: 'respond',\n      statusCode: 400,\n      responseBody: {\n        ok: false,\n        error: 'Nenhum item correspondente aos índices informados no lote ' + target.batch_id + '.'\n      }\n    }\n  }];\n}\n\nif (action === 'ignore') {\n  return [{\n    json: {\n      route: 'ignore',\n      batchId: target.batch_id,\n      selectedItems,\n      unselectedItems: []\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    route: 'approve',\n    batchId: target.batch_id,\n    selectedItems,\n    unselectedItems\n  }\n}];"
+      },
+      "id": "88f5f4f4-c444-4559-8fd2-ebb260913167",
+      "name": "Resolver Lote e Acao",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -368,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "respond"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "respond"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "ignore"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ignore"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "approve"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approve"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "e387659f-6c59-4881-a897-262ca6cb0f88",
+      "name": "Rotear Decisao",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -144,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.responseBody }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c221f079-5008-4bfe-9ff6-5e3a805e478b",
+      "name": "Responder Hermes",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        3120,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nreturn (d.selectedItems || []).map(item => ({\n  json: { ...item, batchId: d.batchId }\n}));"
+      },
+      "id": "e8305b28-9d66-40f2-8fb3-d9dff0a60e3c",
+      "name": "Expandir Ignorados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SEFAZ_DATA_TABLE_ID",
+          "cachedResultName": "SEFAZ_NFe_V2"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "href",
+              "keyValue": "={{ $json.href }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "ignored"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ed730ad6-d33d-48ce-89dc-b89e30fb42ed",
+      "name": "Marcar Ignorados na Tabela",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1392,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $('Expandir Ignorados').all().map(i => i.json);\nconst batchId = items[0] ? items[0].batchId : null;\nreturn [{\n  json: {\n    statusCode: 200,\n    responseBody: {\n      ok: true,\n      action: 'ignored',\n      batch_id: batchId,\n      ignored_count: items.length,\n      titles: items.map(i => i.title)\n    }\n  }\n}];"
+      },
+      "id": "d2765e28-313e-4514-9eaf-d4fe33c2bd79",
+      "name": "Montar Resposta Ignorado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1616,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nreturn (d.selectedItems || []).map(item => ({\n  json: { ...item, batchId: d.batchId }\n}));"
+      },
+      "id": "dbfb44da-7a91-4436-a910-3c7bd92cb835",
+      "name": "Expandir Aprovados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -336,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.href }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cookie",
+              "value": "AspxAutoDetectCookieSupport=1"
+            },
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "arquivo"
+            }
+          },
+          "timeout": 45000
+        }
+      },
+      "id": "36594eff-0c12-4dec-8287-b584a8a2a5da",
+      "name": "Baixar Arquivo SEFAZ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -112,
+        800
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const doc = $json;\nconst bin = $binary && $binary.arquivo;\nif (!bin) {\n  throw new Error('Arquivo binário ausente após download: ' + (doc.title || doc.href));\n}\n\nconst origName = String(bin.fileName || '').trim();\nconst origExtMatch = origName.match(/\\.([a-zA-Z0-9]{1,8})$/);\nconst mime = String(bin.mimeType || '').toLowerCase();\n\nlet ext = origExtMatch ? origExtMatch[1].toLowerCase() : (bin.fileExtension ? String(bin.fileExtension).toLowerCase().replace(/^\\./, '') : '');\nif (!ext) {\n  if (mime.includes('pdf')) ext = 'pdf';\n  else if (mime.includes('zip')) ext = 'zip';\n  else if (mime.includes('spreadsheetml')) ext = 'xlsx';\n  else if (mime.includes('ms-excel')) ext = 'xls';\n  else if (mime.includes('opendocument.spreadsheet')) ext = 'ods';\n  else if (mime.includes('wordprocessingml')) ext = 'docx';\n  else if (mime.includes('xml')) ext = 'xml';\n  else if (mime.includes('csv')) ext = 'csv';\n  else if (mime.includes('plain')) ext = 'txt';\n  else ext = 'bin';\n}\n\nconst baseTitle = String(doc.title || origName || 'Documento_SEFAZ')\n  .replace(/[\\\\/:*?\"<>|]+/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, 140);\n\nconst extSuffix = '.' + ext;\nconst safeFileName = baseTitle.toLowerCase().endsWith(extSuffix) ? baseTitle : (baseTitle + extSuffix);\nconst isSpreadsheet = ['xlsx', 'xls', 'ods', 'csv'].includes(ext);\nconst fileCategory = isSpreadsheet ? 'spreadsheet' : (ext === 'zip' ? 'zip' : 'other');\nconst baseNameNoExt = baseTitle.replace(/\\.[a-z0-9]{1,8}$/i, '').trim() || baseTitle;\nconst sheetName = baseTitle.replace(/\\.(xlsx|xls|ods|csv)$/i, '').trim() || baseTitle;\n\nconst updatedBin = Object.assign({}, bin, {\n  fileName: safeFileName,\n  fileExtension: ext\n});\n\nreturn {\n  json: {\n    ...doc,\n    fileName: safeFileName,\n    fileExt: ext,\n    isSpreadsheet,\n    fileCategory,\n    baseNameNoExt,\n    sheetName,\n    originalFileName: origName,\n    mimeType: bin.mimeType || ''\n  },\n  binary: {\n    arquivo: updatedBin\n  }\n};"
+      },
+      "id": "03c19765-dc83-44f1-baf8-a6501c721900",
+      "name": "Normalizar Arquivo e Extensao",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "arquivo",
+        "name": "={{ $json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "GOOGLE_DRIVE_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "id": "cf676457-2453-4786-b4d9-a2e36acc47a3",
+      "name": "Upload Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1008,
+        992
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "CREDENTIAL_GDRIVE_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const normItems = $('Normalizar Arquivo e Extensao').all();\nconst driveRows = $input.all().map(i => i.json || {});\nconst driveByHref = new Map();\nfor (const d of driveRows) {\n  if (d && d.href) driveByHref.set(d.href, d);\n}\nif (!normItems.length) {\n  throw new Error('Nenhum arquivo normalizado para enviar por e-mail.');\n}\n\nconst esc = (v) => String(v ?? '').replace(/[&<>\"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst fmt = (d) => {\n  const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(d || ''));\n  return m ? m[3] + '/' + m[2] + '/' + m[1] : esc(d);\n};\n\nconst binary = {};\nconst files = [];\nfor (let i = 0; i < normItems.length; i++) {\n  const meta = normItems[i].json;\n  const bin = normItems[i].binary && normItems[i].binary.arquivo;\n  if (!bin) throw new Error('Binário ausente para ' + meta.title);\n  binary['anexo_' + i] = bin;\n  const drv = driveByHref.get(meta.href) || {};\n  files.push({\n    title: meta.title,\n    pubDate: meta.pubDate,\n    href: meta.href,\n    fileName: meta.fileName,\n    fileExt: meta.fileExt,\n    driveId: drv.driveId || null,\n    driveName: drv.driveName || meta.fileName,\n    driveMimeType: drv.driveMimeType || '',\n    convertedToGsheet: drv.convertedToGsheet === true,\n    convertedZipToMd: drv.convertedZipToMd === true,\n    xsdCount: drv.xsdCount || 0\n  });\n}\n\nconst rows = files.map(f => {\n  let badge = '';\n  if (f.convertedToGsheet) badge = ' • Google Sheets no Drive';\n  else if (f.convertedZipToMd) badge = ' • Markdown (.md) no Drive (' + f.xsdCount + ' schemas)';\n  return '<li style=\"margin:0 0 8px 0;\"><b>[NOVO]</b> ' + esc(f.title) +\n    ' <span style=\"color:#64748b;font-size:12px;\">(' + fmt(f.pubDate) + ' • .' + esc(f.fileExt) + badge + ')</span>' +\n    ' — <a href=\"' + esc(f.href) + '\" style=\"color:#0b3c5d;\">link oficial</a></li>';\n}).join('');\n\nconst total = files.length;\nconst head = total > 1 ? total + ' Atualizações Detectadas' : 'Atualização Detectada';\nconst sig = '<table border=\"0\" cellpadding=\"0\" cellspacing=\"0\" width=\"600\" style=\"width: 600px; max-width: 600px; background-color: #ffffff; border-collapse: collapse;\"><tr><td style=\"padding: 15px 0 10px 0;\"><table border=\"0\" cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"border-collapse: collapse;\"><tr><td valign=\"middle\" width=\"140\" style=\"width: 140px; padding-right: 5px;\"><a href=\"https://exemplo.com.br/assinatura\" target=\"_blank\" style=\"text-decoration: none;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"MPL\" width=\"135\" height=\"30\" style=\"display: block; border: 0; outline: none; width: 135px; height: 30px;\" /></a></td><td valign=\"middle\" width=\"20\" style=\"width: 20px; text-align: center;\"><table border=\"0\" cellpadding=\"0\" cellspacing=\"0\" height=\"55\" style=\"margin: 0 auto;\"><tr><td width=\"1\" style=\"width: 1px; background-color: #00376b; font-size: 1px; line-height: 1px;\">&nbsp;</td></tr></table></td><td valign=\"middle\" style=\"text-align: left; padding-left: 5px;\"><div style=\"font-family: Segoe UI, Helvetica, Arial, sans-serif; font-size: 20px; font-weight: bold; color: #00376b; line-height: 1.2; margin: 0;\">Responsável Fiscal</div><div style=\"font-family: Segoe UI, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; color: #00376b; line-height: 1.4; margin: 3px 0 0 0;\">Área Fiscal</div></td><td valign=\"top\" align=\"right\" style=\"text-align: right; white-space: nowrap;\"><a href=\"https://linkedin.com/company/exemplo\" target=\"_blank\" style=\"text-decoration: none;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"LinkedIn\" width=\"24\" height=\"24\" style=\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\" /></a><a href=\"https://instagram.com/exemplo\" target=\"_blank\" style=\"text-decoration: none;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"Instagram\" width=\"24\" height=\"24\" style=\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\" /></a><a href=\"https://youtube.com/@exemplo\" target=\"_blank\" style=\"text-decoration: none;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"YouTube\" width=\"24\" height=\"24\" style=\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\" /></a><a href=\"https://exemplo.com.br/assinatura\" target=\"_blank\" style=\"text-decoration: none;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"Blog\" width=\"24\" height=\"24\" style=\"display: inline-block; border: 0; outline: none; width: 24px; height: 24px; margin-left: 5px;\" /></a></td></tr></table></td></tr><tr><td style=\"padding: 8px 0 5px 0;\"><img src=\"https://exemplo.com.br/assinatura\" alt=\"Inove com inteligência. Opere com segurança.\" width=\"565\" height=\"29\" style=\"display: block; border: 0; outline: none; width: 565px; height: 29px;\" /></td></tr></table>';\n\nconst emailHtml =\n  '<div style=\"font-family: Segoe UI, Arial, sans-serif; max-width: 680px; color: #2c3e50; line-height: 1.6;\">' +\n  '<div style=\"border-bottom:2px solid #00a88f;padding-bottom:10px;margin-bottom:16px;\">' +\n  '<span style=\"background-color:#e6f7f5;color:#00806c;font-size:11px;font-weight:700;padding:4px 8px;border-radius:4px;text-transform:uppercase;letter-spacing:0.5px;\">Monitoramento Automático • ' + head + '</span>' +\n  '<h2 style=\"margin:8px 0 0 0;font-size:18px;color:#0b3c5d;\">Portal da Nota Fiscal Eletrônica</h2></div>' +\n  '<p style=\"font-size:14px;margin:0 0 12px 0;\">Foi detectada uma nova publicação oficial no portal monitorado. Foram anexados a este e-mail <b>' + total + ' arquivo(s)</b> correspondente(s) às atualizações:</p>' +\n  '<div style=\"background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #00a88f;border-radius:6px;padding:16px;margin-bottom:20px;font-size:14px;color:#1e293b;\"><ul style=\"margin:0;padding-left:20px;list-style:none;\">' + rows + '</ul></div>' +\n  '<div style=\"margin-bottom:28px;\"><a href=\"https://www.nfe.fazenda.gov.br/portal/principal.aspx\" target=\"_blank\" style=\"background-color:#0b3c5d;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:5px;font-size:13px;font-weight:600;display:inline-block;\">Acessar Página Oficial &rarr;</a></div>' +\n  '<p>Atenciosamente,</p>' + sig + '</div>';\n\nreturn [{\n  json: {\n    batchId: normItems[0].json.batchId,\n    totalDocs: total,\n    attachmentKeys: Object.keys(binary).join(','),\n    emailHtml,\n    files\n  },\n  binary\n}];"
+      },
+      "id": "26a3353d-85af-4e4a-b0e4-2324098a77da",
+      "name": "Preparar Email SMTP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "remetente@exemplo.com.br",
+        "toEmail": "destinatario1@exemplo.com.br,destinatario2@exemplo.com.br",
+        "subject": "=🔔 Atualização Fiscal ({{ $json.totalDocs }} arquivo(s))",
+        "html": "={{ $json.emailHtml }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "={{ $json.attachmentKeys }}"
+        }
+      },
+      "id": "e10f0d14-afe9-46fa-aae3-c1e1fd2a5ec3",
+      "name": "Enviar Email SMTP",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1904,
+        800
+      ],
+      "webhookId": "00000000-0000-0000-0000-000000000004",
+      "credentials": {
+        "smtp": {
+          "id": "CREDENTIAL_SMTP_ID",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const resolved = $('Resolver Lote e Acao').first().json || {};\nconst out = [];\nfor (const item of (resolved.selectedItems || [])) {\n  out.push({ json: { href: item.href, newStatus: 'approved', batchId: resolved.batchId } });\n}\nfor (const item of (resolved.unselectedItems || [])) {\n  out.push({ json: { href: item.href, newStatus: 'ignored', batchId: resolved.batchId } });\n}\nreturn out;"
+      },
+      "id": "b9014f62-cb88-4540-a73c-ef2181654289",
+      "name": "Preparar Status Pos Envio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SEFAZ_DATA_TABLE_ID",
+          "cachedResultName": "SEFAZ_NFe_V2"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "href",
+              "keyValue": "={{ $json.href }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.newStatus }}"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dccca447-771e-4d3f-b3d8-61634f2100c8",
+      "name": "Atualizar Status na Tabela",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2352,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const emailMeta = $('Preparar Email SMTP').first().json || {};\nconst resolved = $('Resolver Lote e Acao').first().json || {};\nreturn [{\n  json: {\n    statusCode: 200,\n    responseBody: {\n      ok: true,\n      action: 'approved',\n      batch_id: emailMeta.batchId || resolved.batchId,\n      approved_count: (resolved.selectedItems || []).length,\n      ignored_count: (resolved.unselectedItems || []).length,\n      files: emailMeta.files || []\n    }\n  }\n}];"
+      },
+      "id": "69784ff1-98b8-4af3-8f38-17c1c035e8e4",
+      "name": "Montar Resposta Aprovado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2576,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://www.googleapis.com/drive/v3/files/' + $json.id + '/copy?fields=id,name,mimeType,webViewLink' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('Normalizar Arquivo e Extensao').item.json.sheetName, mimeType: 'application/vnd.google-apps.spreadsheet', parents: ['GOOGLE_DRIVE_FOLDER_ID'] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "507d39af-2d5d-4b71-a7ba-ffa3a1ba470f",
+      "name": "Converter para Google Sheets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        784,
+        608
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "CREDENTIAL_GDRIVE_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://www.googleapis.com/drive/v3/files/' + $('Upload Planilha Drive').item.json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ trashed: true }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "b91b4078-d652-4bc8-92c5-b86346c073ca",
+      "name": "Remover Planilha Bruta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1008,
+        608
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "CREDENTIAL_GDRIVE_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const norm = $('Normalizar Arquivo e Extensao').item.json;\nconst gsheet = $('Converter para Google Sheets').item.json;\nreturn {\n  json: {\n    href: norm.href,\n    driveId: gsheet.id || null,\n    driveName: gsheet.name || norm.sheetName,\n    driveMimeType: gsheet.mimeType || 'application/vnd.google-apps.spreadsheet',\n    convertedToGsheet: true,\n    convertedZipToMd: false,\n    xsdCount: 0\n  }\n};"
+      },
+      "id": "66a35287-bffe-4eff-9d4a-4a539b9eeaf9",
+      "name": "Saida Planilha Convertida",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const norm = $('Normalizar Arquivo e Extensao').item.json;\nreturn {\n  json: {\n    href: norm.href,\n    driveId: $json.id || null,\n    driveName: $json.name || norm.fileName,\n    driveMimeType: $json.mimeType || '',\n    convertedToGsheet: false,\n    convertedZipToMd: false,\n    xsdCount: 0\n  }\n};"
+      },
+      "id": "046d2ad9-7dbd-4cc5-9c3a-e4b29f5d933c",
+      "name": "Saida Arquivo Original",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        992
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "d1d91cfb-4a9e-4b19-86fc-80e9f64d01fb",
+      "name": "Unir Resultados Drive",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1456,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileCategory }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "spreadsheet"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "spreadsheet"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileCategory }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "zip"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "zip"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileCategory }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "other"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "other"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "69a418d6-43cd-47ed-aa14-b5dfdc2bb3ae",
+      "name": "Rotear Tipo de Arquivo",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        336,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "arquivo",
+        "name": "={{ $json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "GOOGLE_DRIVE_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "id": "e0cbea7c-b9de-4129-9097-627ed76d56e9",
+      "name": "Upload Planilha Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        560,
+        608
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "CREDENTIAL_GDRIVE_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "binaryPropertyName": "arquivo",
+        "outputPrefix": "zip_"
+      },
+      "id": "d0275a1a-93ec-411d-8b41-7e7b79b8a115",
+      "name": "Descompactar ZIP",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1.1,
+      "position": [
+        560,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst normAll = $('Normalizar Arquivo e Extensao').all();\nconst normByHref = new Map();\nfor (const n of normAll) {\n  if (n.json && n.json.href) normByHref.set(n.json.href, n);\n}\n\nconst results = [];\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const meta = item.json || {};\n  const binKeys = Object.keys(item.binary || {}).filter(k => k.startsWith('zip_'));\n\n  const xsdEntries = [];\n  for (const key of binKeys) {\n    const b = item.binary[key];\n    const fname = String((b && b.fileName) || '');\n    const dir = String((b && b.directory) || '');\n    const fullPath = dir ? (dir.replace(/\\/$/, '') + '/' + fname) : fname;\n    if (!/\\.xsd$/i.test(fname)) continue;\n    const buf = await this.helpers.getBinaryDataBuffer(i, key);\n    xsdEntries.push({\n      baseName: fname.split('/').pop(),\n      fullPath: fullPath || fname,\n      size: buf.length,\n      content: buf.toString('utf-8')\n    });\n  }\n\n  xsdEntries.sort((a, b) => a.fullPath.localeCompare(b.fullPath));\n\n  if (xsdEntries.length > 0) {\n    const fmtDate = (iso) => {\n      const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(iso || ''));\n      return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');\n    };\n    const indexLines = xsdEntries.map((e, idx) =>\n      (idx + 1) + '. `' + e.fullPath + '` (' + e.size + ' bytes)'\n    );\n    const sections = xsdEntries.map(e =>\n      '## ' + e.baseName + '\\n' +\n      '**Arquivo Original:** `' + e.fullPath + '`\\n\\n' +\n      '```xml\\n' + e.content.trimEnd() + '\\n```\\n'\n    );\n    const mdContent =\n      '# ' + (meta.title || meta.baseNameNoExt || 'Schemas XML NF-e') + '\\n\\n' +\n      '- **Pacote Original:** `' + (meta.originalFileName || meta.fileName || '') + '`\\n' +\n      '- **Data de Publicação:** ' + fmtDate(meta.pubDate) + '\\n' +\n      '- **Total de Schemas (.xsd):** ' + xsdEntries.length + '\\n' +\n      '- **Link Oficial:** ' + (meta.href || '') + '\\n\\n' +\n      '## Índice de Schemas\\n\\n' +\n      indexLines.join('\\n') + '\\n\\n---\\n\\n' +\n      sections.join('\\n---\\n\\n');\n\n    const mdFileName = (meta.baseNameNoExt || 'Schemas_XML') + '.md';\n    const mdBin = await this.helpers.prepareBinaryData(Buffer.from(mdContent, 'utf-8'), mdFileName, 'text/markdown');\n    results.push({\n      json: {\n        ...meta,\n        uploadFileName: mdFileName,\n        convertedZipToMd: true,\n        xsdCount: xsdEntries.length,\n        mdBytes: Buffer.byteLength(mdContent, 'utf-8')\n      },\n      binary: {\n        md_file: mdBin\n      }\n    });\n  } else {\n    const origNode = normByHref.get(meta.href);\n    const origBin = origNode && origNode.binary ? origNode.binary.arquivo : null;\n    if (!origBin) {\n      throw new Error('ZIP sem .xsd e binário original ausente para ' + (meta.title || meta.href));\n    }\n    results.push({\n      json: {\n        ...meta,\n        uploadFileName: meta.fileName,\n        convertedZipToMd: false,\n        xsdCount: 0\n      },\n      binary: {\n        md_file: origBin\n      }\n    });\n  }\n}\n\nreturn results;"
+      },
+      "id": "169d38f1-0a85-4b67-8fc7-0580468482ac",
+      "name": "Consolidar XSD em Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "md_file",
+        "name": "={{ $json.uploadFileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "GOOGLE_DRIVE_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "id": "9c69dd86-edba-40f0-b25c-ebc4ec4c9073",
+      "name": "Upload MD no Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1008,
+        800
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "CREDENTIAL_GDRIVE_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const meta = $('Consolidar XSD em Markdown').item.json;\nreturn {\n  json: {\n    href: meta.href,\n    driveId: $json.id || null,\n    driveName: $json.name || meta.uploadFileName,\n    driveMimeType: $json.mimeType || 'text/markdown',\n    convertedToGsheet: false,\n    convertedZipToMd: meta.convertedZipToMd === true,\n    xsdCount: meta.xsdCount || 0\n  }\n};"
+      },
+      "id": "20615942-1ebd-4e04-ba98-8863687c56f9",
+      "name": "Saida ZIP Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook ChangeDetection": {
+      "main": [
+        [
+          {
+            "node": "Baixar Pagina SEFAZ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baixar Pagina SEFAZ": {
+      "main": [
+        [
+          {
+            "node": "Extrair Itens Recentes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Itens Recentes": {
+      "main": [
+        [
+          {
+            "node": "Ler Links Ja Vistos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler Links Ja Vistos": {
+      "main": [
+        [
+          {
+            "node": "Filtrar Novos e Montar Lote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar Novos e Montar Lote": {
+      "main": [
+        [
+          {
+            "node": "Salvar Pendentes na Tabela",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar Pendentes na Tabela": {
+      "main": [
+        [
+          {
+            "node": "Montar Mensagem Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Mensagem Telegram": {
+      "main": [
+        [
+          {
+            "node": "Notificar Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Decisao Hermes": {
+      "main": [
+        [
+          {
+            "node": "Buscar Pendentes na Tabela",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Pendentes na Tabela": {
+      "main": [
+        [
+          {
+            "node": "Resolver Lote e Acao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolver Lote e Acao": {
+      "main": [
+        [
+          {
+            "node": "Rotear Decisao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rotear Decisao": {
+      "main": [
+        [
+          {
+            "node": "Responder Hermes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Expandir Ignorados",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Expandir Aprovados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expandir Ignorados": {
+      "main": [
+        [
+          {
+            "node": "Marcar Ignorados na Tabela",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar Ignorados na Tabela": {
+      "main": [
+        [
+          {
+            "node": "Montar Resposta Ignorado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Resposta Ignorado": {
+      "main": [
+        [
+          {
+            "node": "Responder Hermes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expandir Aprovados": {
+      "main": [
+        [
+          {
+            "node": "Baixar Arquivo SEFAZ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baixar Arquivo SEFAZ": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Arquivo e Extensao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Email SMTP": {
+      "main": [
+        [
+          {
+            "node": "Enviar Email SMTP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar Email SMTP": {
+      "main": [
+        [
+          {
+            "node": "Preparar Status Pos Envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Status Pos Envio": {
+      "main": [
+        [
+          {
+            "node": "Atualizar Status na Tabela",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Status na Tabela": {
+      "main": [
+        [
+          {
+            "node": "Montar Resposta Aprovado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Resposta Aprovado": {
+      "main": [
+        [
+          {
+            "node": "Responder Hermes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converter para Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Remover Planilha Bruta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remover Planilha Bruta": {
+      "main": [
+        [
+          {
+            "node": "Saida Planilha Convertida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saida Planilha Convertida": {
+      "main": [
+        [
+          {
+            "node": "Unir Resultados Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unir Resultados Drive": {
+      "main": [
+        [
+          {
+            "node": "Preparar Email SMTP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar Arquivo e Extensao": {
+      "main": [
+        [
+          {
+            "node": "Rotear Tipo de Arquivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rotear Tipo de Arquivo": {
+      "main": [
+        [
+          {
+            "node": "Upload Planilha Drive",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Descompactar ZIP",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upload Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Planilha Drive": {
+      "main": [
+        [
+          {
+            "node": "Converter para Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descompactar ZIP": {
+      "main": [
+        [
+          {
+            "node": "Consolidar XSD em Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consolidar XSD em Markdown": {
+      "main": [
+        [
+          {
+            "node": "Upload MD no Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload MD no Drive": {
+      "main": [
+        [
+          {
+            "node": "Saida ZIP Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saida ZIP Markdown": {
+      "main": [
+        [
+          {
+            "node": "Unir Resultados Drive",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Upload Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Saida Arquivo Original",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saida Arquivo Original": {
+      "main": [
+        [
+          {
+            "node": "Unir Resultados Drive",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "tags": [],
+  "meta": {
+    "sanitized": true,
+    "source_workflow_name": "SEFAZ NF-e v2 – Monitoramento Simples",
+    "node_count": 36,
+    "note": "Draft exportado do n8n em 2026-12-30 e sanitizado para repositório público."
+  }
+}
